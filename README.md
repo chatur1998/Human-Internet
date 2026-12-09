@@ -4,7 +4,7 @@ A curated 3D town for discovering human-made books, music and art. You pick a
 world (medieval fantasy, modern, or futuristic), walk around, and step into the
 Library, Music Room and Gallery. No feeds, no algorithm.
 
-**Status:** Milestone 1 (foundation) of 7. See [`PROGRESS.md`](PROGRESS.md) and
+**Status:** Milestone 2 of 7 done: Lanternhollow (fantasy) is a walkable walled town with lighting that follows your local time. See [`PROGRESS.md`](PROGRESS.md) and
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## Run it locally
@@ -29,6 +29,14 @@ Open http://localhost:5173.
 | `npm run preview` | Serve the production build locally |
 | `npm run check` | Typecheck + lint + unit tests |
 | `npm test` | Unit tests (Vitest) |
+| `npm run assets:build:fantasy` | Build Lanternhollow's models from the CC0 packs in `assets-src/fantasy/` |
+| `npm run assets:optimize` | Optimise loose GLBs from `assets-src/<world>/` into `public/assets/worlds/<world>/` |
+
+## Controls
+
+W A S D or arrow keys to walk, Shift to run, drag to look around, scroll to
+zoom, E at a building door. Add `?hour=21` to a world's URL to preview another
+time of day.
 
 ## Stack
 

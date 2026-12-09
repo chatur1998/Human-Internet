@@ -20,42 +20,45 @@ export interface BuildingDefinition {
 }
 
 export const TOWN_LAYOUT = {
-  /** Half-size of the walkable square area. */
-  extent: 40,
-  plazaRadius: 9,
-  spawnPoint: [0, -16] as const,
+  /** Half-size of the walkable square area (the town walls sit just outside). */
+  extent: 68,
+  /** Centre line of the town walls. */
+  wallLine: 72,
+  plazaRadius: 18,
+  /** Just inside the south gate, looking up the main street. */
+  spawnPoint: [0, -55] as const,
   buildings: [
     {
       id: 'library',
       name: 'Library',
       description: 'Discover and read public-domain books.',
       enabled: true,
-      position: [-20, 6],
-      size: { width: 12, depth: 9, height: 7 },
+      position: [-28, 6],
+      size: { width: 11, depth: 12, height: 14 },
     },
     {
       id: 'music-room',
       name: 'Music Room',
       description: 'Listen to curated, properly licensed music.',
       enabled: true,
-      position: [0, 22],
-      size: { width: 11, depth: 9, height: 6.5 },
+      position: [0, 30],
+      size: { width: 12, depth: 12, height: 12 },
     },
     {
       id: 'gallery',
       name: 'Gallery',
       description: 'Browse photography, illustration and visual art.',
       enabled: true,
-      position: [20, 6],
-      size: { width: 12, depth: 9, height: 7 },
+      position: [28, 6],
+      size: { width: 16, depth: 12, height: 9 },
     },
     {
       id: 'cinema',
       name: 'Cinema',
       description: 'Curated films and documentaries. Coming later.',
       enabled: false,
-      position: [0, -30],
-      size: { width: 12, depth: 10, height: 7 },
+      position: [-34, -14],
+      size: { width: 12, depth: 10, height: 9 },
     },
   ] satisfies BuildingDefinition[],
 } as const;

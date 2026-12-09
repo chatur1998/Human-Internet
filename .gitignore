@@ -22,6 +22,9 @@ npm-debug.log*
 !.vscode/extensions.json
 *.local
 
+# raw 3D downloads (only optimised GLBs under public/ are committed)
+assets-src
+
 # test / tooling output
 coverage
 playwright-report

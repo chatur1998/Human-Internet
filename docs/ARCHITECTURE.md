@@ -1,7 +1,8 @@
 # Human Internet: Architecture
 
-Status: Milestone 1 (technical foundation) complete. This document records the
-decisions behind the foundation and the plan for what comes next.
+Status: Milestone 2 (playable world) code complete; fantasy models still to be
+added. This document records the decisions behind the build and the plan for
+what comes next.
 
 ## 1. Engine choice: Babylon.js
 
@@ -25,8 +26,14 @@ imports, which cut the 3D chunk from 7.3 MB to 1.35 MB (323 KB gzipped). That
 chunk is lazy-loaded only when the user enters a world, so the intro and
 world-selection screens load ~100 KB of JS.
 
-Physics: Babylon's built-in collision system is enough for walking around a
-town. We are not adding Havok/Ammo unless we need real physics later.
+Physics: none. Walking uses our own 2D ground-plane collision
+(`engine/movement/collision2d.ts`): the avatar is a circle, obstacles are
+rotated boxes and circles generated from the shared layout. The town is flat,
+so this is simpler, deterministic and unit-tested, and avoids snagging on
+detailed meshes (risk 2 below). Babylon's ray picking is used only for camera
+occlusion, against a few invisible blocker boxes. We'd revisit (Babylon
+`moveWithCollisions` or Havok) only if worlds gain stairs, slopes or
+multi-level interiors.
 
 ## 2. How the three worlds share one engine
 
@@ -43,17 +50,22 @@ WorldConfig ──▶│ shared town layout             │
   **No logic.**
 - `src/worlds/registry.ts`: the list of worlds. Adding a world = add a config +
   one line here.
-- `src/features/town/townLayout.ts`: where buildings, plaza, paths and spawn
-  point are. Same for every world, so navigation and interactions behave the same.
+- `src/features/town/townLayout.ts`: the enterable buildings, plaza and spawn
+  point. `townPlan.ts`: everything else (streets, scenery buildings, props,
+  nature, lamps, villagers, colliders), generated deterministically. Same for
+  every world, so navigation and interactions behave the same.
 - `src/features/town/createTownScene.ts`: builds the town from layout + world
   config.
 - `src/engine/core/EngineHost.ts`: owns the Babylon engine and exactly one active
   scene; loading a scene disposes the previous one (frees GPU memory when
   switching worlds or entering/leaving interiors).
 
-From Milestone 2 the world config will also carry GLB asset keys (e.g.
-`house_small`, `lamp`, `tree`) mapped to world-specific models, while the
-placement stays shared.
+The world config's `assets` list maps slots (`AssetKey` in `types/world.ts`:
+avatar, the enterable buildings, house, inn, wall, tree, grass, villager, …)
+to GLB files; several files for one slot are variants. Placement stays shared;
+any slot without a file uses placeholder geometry
+(`engine/assets/AssetLibrary.ts`). A world's optional `dayCycle` keyframes
+drive lighting by local time (`engine/environment/dayCycle.ts`).
 
 ## 3. Folder structure
 
@@ -64,12 +76,22 @@ src/
   content/          Content/rights logic (visibility, attribution)
   engine/
     babylon.ts      The only Babylon import point (tree-shaking)
+    assets/         GLB fetching (progress, missing-file detection), AssetLibrary, model fitting
+    camera/         Third-person follow camera with occlusion
+    environment/    Day cycle: time-of-day lighting maths (pure, tested)
+    controls/       Keyboard → movement intent
     core/           EngineHost + React hook binding it to a canvas
+    interactions/   Proximity triggers (door prompts)
+    movement/       2D collision + locomotion maths (pure, tested)
     scene/          ManagedScene / SceneFactory contracts
   features/
+    avatar/         Avatar motion (pure) + rigs (animated GLB or procedural)
     intro/          Landing screen
     world-selection/World picker
-    town/           Town layout, scene builder, world page
+    town/           Layout + town plan (pure, tested), scene builder, world page
+      scene/        Ground textures, sky, scenery placement, villagers
+scripts/            build-fantasy-assets.mjs (packs → GLBs + manifest), optimize-assets.mjs
+public/assets/      Optimised GLBs per world (raw downloads go in git-ignored assets-src/)
   services/         Persistence (preferences now; Supabase later)
   styles/           Tailwind entry + theme tokens
   types/            Shared TypeScript types (world, content/rights)
@@ -77,9 +99,9 @@ src/
   worlds/           World configs + registry
 ```
 
-Planned folders appear when there is code for them (`engine/controls`,
-`engine/camera`, `engine/interactions`, `features/library`, `features/music-room`,
-`features/gallery`, `features/bookmarks`) rather than as empty placeholders.
+Planned folders appear when there is code for them (`features/library`,
+`features/music-room`, `features/gallery`, `features/bookmarks`) rather than
+as empty placeholders.
 
 Separation of concerns:
 
@@ -103,14 +125,15 @@ Separation of concerns:
 
 ## 5. Dependencies
 
-Runtime: `react`, `react-dom`, `react-router` (v7), `@babylonjs/core`.
+Runtime: `react`, `react-dom`, `react-router` (v7), `@babylonjs/core`,
+`@babylonjs/loaders` (glTF only, lazy-loaded).
 
-Dev: `vite`, `@vitejs/plugin-react`, `typescript`, `tailwindcss` +
+Dev: `@gltf-transform/core|functions|extensions` + `sharp` (asset build),
+`vite`, `@vitejs/plugin-react`, `typescript`, `tailwindcss` +
 `@tailwindcss/vite`, `vitest`, `eslint` + `typescript-eslint` + React hooks /
 refresh plugins, `@types/*`, `globals`.
 
 Coming later, added only when needed:
-- `@babylonjs/loaders` (M2, GLB models)
 - an EPUB renderer such as `epubjs` or `foliate-js` (M5; HTML/text first)
 - `@supabase/supabase-js` (M6)
 
@@ -141,7 +164,7 @@ licence, textures ≤1K for props / ≤2K for hero pieces, run through
 | # | Milestone | Main output |
 | --- | --- | --- |
 | 1 | Foundation ✅ | Tooling, engine host, world config system, intro, world selection, placeholder town for all 3 worlds |
-| 2 | Playable fantasy world | Avatar, third-person follow camera, WASD + mouse, collisions, GLB town, door prompts |
+| 2 | Playable fantasy world (code ✅, models pending) | Avatar, third-person follow camera, WASD + mouse, collisions, GLB town, door prompts |
 | 3 | All three worlds | Modern + futuristic asset sets on the same layout and systems |
 | 4 | Buildings | Reusable interior scene, enter/exit transitions, three interiors |
 | 5 | Content | Book reader, audio player, gallery viewer, attribution, local bookmarks |

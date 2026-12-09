@@ -25,9 +25,37 @@ export { CreateIcoSphere } from '@babylonjs/core/Meshes/Builders/icoSphereBuilde
 export { CreatePlane } from '@babylonjs/core/Meshes/Builders/planeBuilder';
 export { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder';
 export { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
-export { Vector3 } from '@babylonjs/core/Maths/math.vector';
+export { Vector3, Quaternion, Matrix } from '@babylonjs/core/Maths/math.vector';
+export { Ray } from '@babylonjs/core/Culling/ray';
+export { CreateCapsule } from '@babylonjs/core/Meshes/Builders/capsuleBuilder';
+export { CreateDisc } from '@babylonjs/core/Meshes/Builders/discBuilder';
+export { CreateTorus } from '@babylonjs/core/Meshes/Builders/torusBuilder';
+export { Texture } from '@babylonjs/core/Materials/Textures/texture';
+export { VertexBuffer } from '@babylonjs/core/Buffers/buffer';
+export { ImageProcessingConfiguration } from '@babylonjs/core/Materials/imageProcessingConfiguration';
+export { ColorCurves } from '@babylonjs/core/Materials/colorCurves';
+export { LoadAssetContainerAsync } from '@babylonjs/core/Loading/sceneLoader';
+export type { AssetContainer } from '@babylonjs/core/assetContainer';
+export type { Material } from '@babylonjs/core/Materials/material';
+export type { BaseTexture } from '@babylonjs/core/Materials/Textures/baseTexture';
+export type { AnimationGroup } from '@babylonjs/core/Animations/animationGroup';
+export type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
+export type { Node } from '@babylonjs/core/node';
+export type { Observer } from '@babylonjs/core/Misc/observable';
+export type { Nullable } from '@babylonjs/core/types';
+
+/**
+ * Registers the glTF/GLB loader and its extensions. Lazy, so the loader is
+ * only downloaded when a world actually has a model to load.
+ */
+export const loadGltfSupport = () => import('@babylonjs/loaders/glTF/2.0');
 
 // Side-effect registrations
 import '@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent';
 import '@babylonjs/core/Layers/effectLayerSceneComponent';
 import '@babylonjs/core/Meshes/instancedMesh';
+import '@babylonjs/core/Meshes/thinInstanceMesh';
+// Ray picking (camera occlusion) and bounding-box helpers.
+import '@babylonjs/core/Culling/ray';
+// Animation groups from GLB characters.
+import '@babylonjs/core/Animations/animatable';

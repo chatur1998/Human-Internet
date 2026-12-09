@@ -1,15 +1,16 @@
 import {
-  ArcRotateCamera,
+  type AbstractMesh,
+  Color4,
+  ColorCurves,
   CreateBox,
   CreateCylinder,
-  CreateGround,
-  CreateIcoSphere,
   CreatePlane,
   CreateSphere,
   DirectionalLight,
   DynamicTexture,
   GlowLayer,
   HemisphericLight,
+  ImageProcessingConfiguration,
   type Mesh,
   Scene,
   ShadowGenerator,
@@ -17,95 +18,309 @@ import {
   TransformNode,
   Vector3,
 } from '@/engine/babylon';
+import { AssetLibrary, type ModelInstance, placeModel } from '@/engine/assets/AssetLibrary';
+import { FollowCamera } from '@/engine/camera/followCamera';
+import { KeyboardControls } from '@/engine/controls/keyboard';
+import { type SkyKeyframe, type SkyState, currentHour, skyAt } from '@/engine/environment/dayCycle';
+import { activeTrigger } from '@/engine/interactions/proximity';
 import type { ManagedScene, SceneFactory } from '@/engine/scene/types';
-import type { WorldConfig } from '@/types/world';
+import { AvatarMotion } from '@/features/avatar/avatarMotion';
+import { createAvatarRig } from '@/features/avatar/avatarRig';
+import type { AssetKey, WorldConfig } from '@/types/world';
 import { color3, color4 } from '@/utils/color';
-import { createRandom } from '@/utils/random';
-import { type BuildingDefinition, TOWN_LAYOUT, facingYaw } from './townLayout';
+import { buildGround } from './scene/ground';
+import { buildScenery, cameraBlockerFor } from './scene/scenery';
+import { createSky } from './scene/sky';
+import { createVillagers } from './scene/villagers';
+import { type BuildingDefinition, type BuildingId, TOWN_LAYOUT, facingYaw } from './townLayout';
+import { LANDMARK, doorTriggers, townBounds, townColliders, townPlan } from './townPlan';
+
+declare global {
+  interface Window {
+    /** Dev-only debug handle for the running town (see townSceneFactory). */
+    __town?: {
+      position: { x: number; z: number };
+      yaw: number;
+      activeDoor: string | null;
+      cameraRadius: number;
+      scene: Scene;
+      setHour: (hour: number) => void;
+      overview: (alpha: number, beta: number, radius: number, target?: [number, number, number]) => void;
+    };
+  }
+}
+
+/** How the town talks to the React HUD around it. */
+export interface TownSceneHooks {
+  /** Asset download progress, 0..1. */
+  onProgress?: (progress: number) => void;
+  /** The door the avatar is standing at, or null. */
+  onPromptChange?: (door: { id: BuildingId; label: string } | null) => void;
+  /** Player pressed the interact key at a door. */
+  onInteract?: (id: BuildingId) => void;
+  /** Always-run was toggled with R. */
+  onRunModeChange?: (alwaysRun: boolean) => void;
+}
+
+/** Shadows are rendered in a box this big around the player (metres). */
+const SHADOW_RANGE = 55;
 
 /**
- * Milestone 1 town: a compact, fully procedural placeholder town built from
- * the shared layout and the selected world's colours and lighting.
+ * The town scene: the shared town plan dressed in the selected world's
+ * models, with a walkable avatar, third-person camera, collisions, door
+ * prompts, villagers and lighting that follows the time of day.
  *
- * Milestone 2 replaces the orbit camera with the avatar + third-person
- * follow camera and swaps placeholder geometry for licensed GLB models.
+ * Every model slot uses the world's GLBs if they exist and simple
+ * placeholder geometry if not, so any world is playable before its art is in.
  */
-export function townSceneFactory(world: WorldConfig): SceneFactory {
+export function townSceneFactory(world: WorldConfig, hooks: TownSceneHooks = {}): SceneFactory {
   return async (engine) => {
     const scene = new Scene(engine);
     const env = world.environment;
+    const canvas = engine.getRenderingCanvas();
+    if (!canvas) throw new Error('Engine has no canvas');
 
     scene.clearColor = color4(env.skyColor);
     scene.fogMode = Scene.FOGMODE_EXP2;
     scene.fogColor = color3(env.fogColor);
     scene.fogDensity = env.fogDensity;
-    // No pointer-move picking needed yet; saves CPU every frame.
+    // No pointer-move picking needed; saves CPU every frame.
     scene.skipPointerMovePicking = true;
+    // Filmic tone mapping: richer colours and softer highlights.
+    const ip = scene.imageProcessingConfiguration;
+    ip.toneMappingEnabled = true;
+    ip.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
+    ip.exposure = 1.15;
+    ip.contrast = 1.12;
+    if (world.colorGrade) {
+      // A soft vignette and gently aged colours ("old storybook").
+      ip.vignetteEnabled = true;
+      ip.vignetteWeight = world.colorGrade.vignette;
+      ip.vignetteColor = new Color4(0.08, 0.05, 0.03, 0);
+      ip.vignetteBlendMode = ImageProcessingConfiguration.VIGNETTEMODE_MULTIPLY;
+      const curves = new ColorCurves();
+      curves.globalSaturation = world.colorGrade.saturation;
+      curves.globalHue = 40;
+      curves.globalDensity = world.colorGrade.warmth;
+      curves.shadowsHue = 30;
+      curves.shadowsDensity = world.colorGrade.warmth;
+      ip.colorCurves = curves;
+      ip.colorCurvesEnabled = true;
+    }
 
-    // Camera (temporary preview camera; replaced by the follow camera in M2).
-    const camera = new ArcRotateCamera('preview-camera', -Math.PI / 2, 1.05, 62, new Vector3(0, 2, 2), scene);
-    camera.lowerRadiusLimit = 18;
-    camera.upperRadiusLimit = 85;
-    camera.lowerBetaLimit = 0.35;
-    camera.upperBetaLimit = 1.38;
-    camera.wheelDeltaPercentage = 0.01;
-    camera.panningSensibility = 0;
-    camera.attachControl(true);
-
-    // Lighting
+    // Lighting (values are set by the day cycle below)
     const ambient = new HemisphericLight('ambient', new Vector3(0, 1, 0), scene);
-    ambient.diffuse = color3(env.ambientColor);
-    ambient.groundColor = color3(env.groundColor).scale(0.6);
-    ambient.intensity = env.ambientIntensity;
-
     const sun = new DirectionalLight('sun', new Vector3(...env.sunDirection).normalize(), scene);
-    sun.diffuse = color3(env.sunColor);
-    sun.intensity = env.sunIntensity;
-    sun.position = sun.direction.scale(-60);
+    sun.autoUpdateExtends = false;
+    sun.orthoLeft = -SHADOW_RANGE;
+    sun.orthoRight = SHADOW_RANGE;
+    sun.orthoTop = SHADOW_RANGE;
+    sun.orthoBottom = -SHADOW_RANGE;
+    sun.shadowMinZ = 1;
+    sun.shadowMaxZ = 260;
 
     const shadows = new ShadowGenerator(2048, sun);
     shadows.usePercentageCloserFiltering = true;
-    shadows.bias = 0.002;
+    shadows.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
+    shadows.bias = 0.0015;
+    shadows.normalBias = 0.02;
+    shadows.darkness = 0.4;
 
-    const glow = new GlowLayer('glow', scene, { mainTextureRatio: 0.5 });
-    glow.intensity = world.buildingStyle.trimEmissive ? 0.9 : 0.6;
+    const glow = new GlowLayer('glow', scene, { mainTextureRatio: 0.5, blurKernelSize: 48 });
 
+    const library = await AssetLibrary.load(scene, world.assets, hooks.onProgress);
     const materials = createMaterials(scene, world);
+    const plan = townPlan();
 
-    // Ground, plaza and paths
-    // Oversized so its edge disappears into the fog.
-    const groundSize = 400;
-    const ground = CreateGround('ground', { width: groundSize, height: groundSize }, scene);
-    ground.material = materials.ground;
-    ground.receiveShadows = true;
-
-    const plaza = CreateCylinder(
-      'plaza',
-      { diameter: TOWN_LAYOUT.plazaRadius * 2, height: 0.08, tessellation: 48 },
-      scene,
-    );
-    plaza.position.y = 0.04;
-    plaza.material = materials.plaza;
-    plaza.receiveShadows = true;
-
-    buildLandmark(scene, materials, shadows);
-
+    const rural = library.has('crop') || (world.proceduralProps ?? []).includes('crop') || world.laneSurface === 'dirt';
+    buildGround(scene, world, plan.streets, rural ? plan.fields : []);
+    buildLandmark(scene, library, materials, shadows);
+    const blockers: AbstractMesh[] = [];
     for (const building of TOWN_LAYOUT.buildings) {
-      buildPath(scene, building, materials.path);
-      if (building.enabled) {
-        buildBuilding(scene, world, building, materials, shadows);
+      if (!building.enabled) continue;
+      const { sign, model } = buildBuilding(scene, world, building, library, materials, shadows);
+      glow.addExcludedMesh(sign);
+      if (model) {
+        blockers.push(cameraBlockerFor(model, building.id));
+        continue;
       }
+      const { width, depth, height } = building.size;
+      blockers.push(
+        cameraBlocker(
+          building.id,
+          CreateBox(`${building.id}-blocker`, { width, depth, height: height * 1.2 }, scene),
+          building.position[0],
+          building.position[1],
+          facingYaw(building),
+        ),
+      );
     }
-    buildPath(scene, { position: TOWN_LAYOUT.spawnPoint, size: { depth: 0 } }, materials.path);
+    const scenery = buildScenery(scene, world, plan, library, shadows);
+    // Only lantern glass glows; otherwise the glow pass would redraw every mesh.
+    for (const m of scene.meshes) if (m.material && scenery.lampMaterials.includes(m.material as StandardMaterial)) glow.addIncludedOnlyMesh(m as Mesh);
 
-    buildVegetationAndLamps(scene, materials, shadows);
+    // Sky and time of day
+    const sky = createSky(scene, { sun, ambient }, glow, scenery.lampMaterials, scenery.lampPools, env.lampColor);
+    blockers.push(...scenery.cameraBlockers);
+    const fixedLook = (): SkyState => {
+      const state = skyAt([staticKeyframe(world)], 12);
+      const d = new Vector3(...env.sunDirection).normalize().scale(-1);
+      return { ...state, lightFrom: [d.x, d.y, d.z], sunFrom: [d.x, d.y, d.z], isNight: false };
+    };
+    let hourOverride: number | null = null;
+    const applySky = () => {
+      const state = world.dayCycle ? skyAt(world.dayCycle, hourOverride ?? currentHour()) : fixedLook();
+      sky.apply(state);
+    };
+    applySky();
+    // The clock moves slowly; refreshing every 20 s is plenty.
+    const skyTimer = window.setInterval(applySky, 20_000);
+
+    // Avatar, camera, controls
+    const [spawnX, spawnZ] = TOWN_LAYOUT.spawnPoint;
+    const motion = new AvatarMotion({ x: spawnX, z: spawnZ }, 0, townColliders(), townBounds());
+    const rig = createAvatarRig(scene, world, library, shadows);
+    rig.root.position.set(spawnX, 0, spawnZ);
+
+    const camera = new FollowCamera(scene, canvas, rig.root.position);
+    camera.camera.maxZ = 1600;
+    scene.activeCamera = camera.camera;
+    const controls = new KeyboardControls();
+
+    const villagers = createVillagers(plan.villagers, library, shadows);
+
+    const doors = doorTriggers();
+    let activeDoor: (typeof doors)[number] | null = null;
+    const offAction = controls.onAction((action) => {
+      if (action === 'interact' && activeDoor) hooks.onInteract?.(activeDoor.id);
+      if (action === 'toggle-map') camera.toggleOverhead();
+      if (action === 'toggle-run') {
+        controls.alwaysRun = !controls.alwaysRun;
+        hooks.onRunModeChange?.(controls.alwaysRun);
+      }
+    });
+
+    // Shadow box follows the player, snapped to whole texels so edges don't shimmer.
+    const texel = (SHADOW_RANGE * 2) / 2048;
+    const updateShadowBox = () => {
+      const p = rig.root.position;
+      const cx = Math.round(p.x / texel) * texel;
+      const cz = Math.round(p.z / texel) * texel;
+      sun.position = new Vector3(cx, 0, cz).subtract(sun.direction.scale(150));
+    };
+
+    let time = 0;
+    let freeCamera = false;
+    const tick = scene.onBeforeRenderObservable.add(() => {
+      // Clamp so a background tab returning doesn't teleport the avatar.
+      const dt = Math.min(engine.getDeltaTime() / 1000, 0.1);
+      time += dt;
+      motion.update(dt, controls.intent, camera.alpha);
+      rig.root.position.set(motion.position.x, 0, motion.position.z);
+      rig.root.rotation.y = motion.yaw;
+      rig.update(motion.speed, dt);
+      if (!freeCamera) camera.update(rig.root.position, dt, blockers);
+      villagers.update(dt, motion.position);
+      updateShadowBox();
+      sky.follow(camera.camera.position);
+      scenery.clouds.forEach((c, i) => {
+        c.position.x += dt * (0.6 + (i % 3) * 0.25);
+        if (c.position.x > 280) c.position.x = -280;
+      });
+
+      const door = activeTrigger(motion.position, doors, activeDoor);
+      if (door !== activeDoor) {
+        activeDoor = door;
+        hooks.onPromptChange?.(door ? { id: door.id, label: door.label } : null);
+      }
+    });
+
+    // Read-only handle for debugging and automated checks (dev builds only).
+    const debug = {
+      get position() {
+        return { ...motion.position };
+      },
+      get yaw() {
+        return motion.yaw;
+      },
+      get activeDoor() {
+        return activeDoor?.id ?? null;
+      },
+      get cameraRadius() {
+        return camera.camera.radius;
+      },
+      scene,
+      setHour: (hour: number) => {
+        hourOverride = hour;
+        applySky();
+      },
+      /** Detach the camera from the avatar for overview shots. */
+      overview: (alpha: number, beta: number, radius: number, target?: [number, number, number]) => {
+        freeCamera = true;
+        const c = camera.camera;
+        c.upperRadiusLimit = 600;
+        c.upperBetaLimit = 1.55;
+        c.lowerBetaLimit = 0.05;
+        c.alpha = alpha;
+        c.beta = beta;
+        c.radius = radius;
+        if (target) c.target.set(...target);
+      },
+    };
+    if (import.meta.env.DEV) window.__town = debug;
+    void time;
 
     const managed: ManagedScene = {
       scene,
-      dispose: () => scene.dispose(),
+      dispose: () => {
+        if (window.__town === debug) delete window.__town;
+        window.clearInterval(skyTimer);
+        tick.remove();
+        offAction();
+        controls.dispose();
+        villagers.dispose();
+        sky.dispose();
+        camera.dispose();
+        rig.dispose();
+        library.dispose();
+        scene.dispose();
+      },
     };
     return managed;
   };
+}
+
+/** A one-keyframe "day cycle" for worlds that keep a fixed look. */
+function staticKeyframe(world: WorldConfig): SkyKeyframe {
+  const e = world.environment;
+  return {
+    hour: 12,
+    skyTop: e.skyColor,
+    skyHorizon: e.fogColor,
+    fogColor: e.fogColor,
+    fogDensity: e.fogDensity * 0.5,
+    lightColor: e.sunColor,
+    lightIntensity: e.sunIntensity,
+    ambientColor: e.ambientColor,
+    ambientIntensity: e.ambientIntensity,
+    lampGlow: world.buildingStyle.trimEmissive ? 1 : 0.5,
+    stars: 0,
+  };
+}
+
+/**
+ * Invisible, simplified stand-in that only exists for the camera's occlusion
+ * ray. Walking collisions use the 2D colliders in the town plan instead.
+ */
+function cameraBlocker(id: string, mesh: Mesh, x: number, z: number, yaw: number): Mesh {
+  mesh.name = `camera-blocker-${id}`;
+  mesh.isVisible = false;
+  mesh.isPickable = false;
+  mesh.position.set(x, mesh.getBoundingInfo().boundingBox.extendSize.y, z);
+  mesh.rotation.y = yaw;
+  mesh.computeWorldMatrix(true);
+  mesh.freezeWorldMatrix();
+  return mesh;
 }
 
 type TownMaterials = ReturnType<typeof createMaterials>;
@@ -139,8 +354,32 @@ function createMaterials(scene: Scene, world: WorldConfig) {
   };
 }
 
-function buildLandmark(scene: Scene, materials: TownMaterials, shadows: ShadowGenerator): void {
-  const basin = CreateCylinder('landmark-basin', { diameter: 5, height: 0.8, tessellation: 32 }, scene);
+/** Place a model from the library, or return false so the caller builds a placeholder. */
+function tryModel(
+  library: AssetLibrary,
+  shadows: ShadowGenerator,
+  key: AssetKey,
+  name: string,
+  placement: Parameters<typeof placeModel>[1],
+): ModelInstance | null {
+  const model = library.instantiate(key, name);
+  if (!model) return null;
+  placeModel(model, { ...placement, ref: library.ref(key) });
+  for (const mesh of model.root.getChildMeshes(false)) {
+    // Instances share their source mesh's shadow settings.
+    if (mesh.getClassName() !== 'InstancedMesh') mesh.receiveShadows = true;
+    mesh.isPickable = false;
+    shadows.addShadowCaster(mesh, false);
+  }
+  model.root.getChildMeshes(false).forEach((m) => m.freezeWorldMatrix());
+  return model;
+}
+
+function buildLandmark(scene: Scene, library: AssetLibrary, materials: TownMaterials, shadows: ShadowGenerator): void {
+  const fit = { width: LANDMARK.radius * 2, depth: LANDMARK.radius * 2 };
+  if (tryModel(library, shadows, 'landmark', 'landmark', { x: 0, z: 0, yaw: 0, fit })) return;
+
+  const basin = CreateCylinder('landmark-basin', { diameter: LANDMARK.radius * 2, height: 0.8, tessellation: 32 }, scene);
   basin.position.y = 0.4;
   basin.material = materials.trim;
 
@@ -160,38 +399,38 @@ function buildLandmark(scene: Scene, materials: TownMaterials, shadows: ShadowGe
   shadows.addShadowCaster(column);
 }
 
-function buildPath(
-  scene: Scene,
-  building: Pick<BuildingDefinition, 'position'> & { size: { depth: number } },
-  material: StandardMaterial,
-): void {
-  const [x, z] = building.position;
-  const distance = Math.hypot(x, z) - building.size.depth / 2;
-  const length = distance - TOWN_LAYOUT.plazaRadius + 1;
-  if (length <= 0) return;
-
-  const yaw = facingYaw(building);
-  const mid = TOWN_LAYOUT.plazaRadius - 0.5 + length / 2;
-  const path = CreateBox('path', { width: 3.2, height: 0.06, depth: length }, scene);
-  // Mid-point measured outward from the plaza centre toward the building.
-  path.position.set(-Math.sin(yaw) * mid, 0.03, -Math.cos(yaw) * mid);
-  path.rotation.y = yaw;
-  path.material = material;
-  path.receiveShadows = true;
-  path.freezeWorldMatrix();
-}
-
 function buildBuilding(
   scene: Scene,
   world: WorldConfig,
   building: BuildingDefinition,
+  library: AssetLibrary,
   materials: TownMaterials,
   shadows: ShadowGenerator,
-): void {
+): { sign: Mesh; model: ModelInstance | null } {
   const { width, depth, height } = building.size;
+  const yaw = facingYaw(building);
+  const key = `building-${building.id}` as AssetKey;
+  const placed = tryModel(library, shadows, key, `building-${building.id}`, {
+    x: building.position[0],
+    z: building.position[1],
+    yaw,
+    fit: { width, depth },
+  });
+  if (placed) {
+    // Models come without our labels: hang the sign over the door.
+    const sign = createSign(scene, world, building.name);
+    sign.position.set(
+      building.position[0] + Math.sin(yaw) * (depth / 2 + 0.35),
+      Math.min(height * 0.45, 5.2),
+      building.position[1] + Math.cos(yaw) * (depth / 2 + 0.35),
+    );
+    sign.rotation.y = yaw + Math.PI;
+    return { sign, model: placed };
+  }
+
   const root = new TransformNode(`building-${building.id}`, scene);
   root.position.set(building.position[0], 0, building.position[1]);
-  root.rotation.y = facingYaw(building);
+  root.rotation.y = yaw;
   root.metadata = { buildingId: building.id };
 
   const parts: Mesh[] = [];
@@ -228,6 +467,7 @@ function buildBuilding(
     mesh.receiveShadows = true;
     if (mesh !== sign) shadows.addShadowCaster(mesh);
   }
+  return { sign, model: null };
 }
 
 function buildRoof(scene: Scene, world: WorldConfig, building: BuildingDefinition): Mesh {
@@ -279,74 +519,3 @@ function createSign(scene: Scene, world: WorldConfig, label: string): Mesh {
   return sign;
 }
 
-function buildVegetationAndLamps(scene: Scene, materials: TownMaterials, shadows: ShadowGenerator): void {
-  // Master meshes are hidden; everything visible is a cheap GPU instance.
-  const trunk = CreateCylinder('tree-trunk', { diameterTop: 0.35, diameterBottom: 0.5, height: 2.4, tessellation: 8 }, scene);
-  trunk.material = materials.trunk;
-  trunk.isVisible = false;
-  const canopy = CreateIcoSphere('tree-canopy', { radius: 1.8, subdivisions: 2, flat: true }, scene);
-  canopy.material = materials.foliage;
-  canopy.isVisible = false;
-  shadows.addShadowCaster(trunk);
-  shadows.addShadowCaster(canopy);
-
-  const post = CreateCylinder('lamp-post', { diameter: 0.18, height: 3.2, tessellation: 8 }, scene);
-  post.material = materials.post;
-  post.isVisible = false;
-  const bulb = CreateSphere('lamp-bulb', { diameter: 0.5, segments: 8 }, scene);
-  bulb.material = materials.lamp;
-  bulb.isVisible = false;
-
-  const random = createRandom(20261209);
-  const blocked = (x: number, z: number) => {
-    if (Math.hypot(x, z) < TOWN_LAYOUT.plazaRadius + 3) return true;
-    for (const b of TOWN_LAYOUT.buildings) {
-      const r = Math.max(b.size.width, b.size.depth) / 2 + 3;
-      if (Math.hypot(x - b.position[0], z - b.position[1]) < r) return true;
-      // Keep the straight path from the plaza to each door clear.
-      if (distanceToSegment(x, z, 0, 0, b.position[0], b.position[1]) < 3.5) return true;
-    }
-    return distanceToSegment(x, z, 0, 0, TOWN_LAYOUT.spawnPoint[0], TOWN_LAYOUT.spawnPoint[1]) < 3.5;
-  };
-
-  let placed = 0;
-  for (let attempt = 0; attempt < 400 && placed < 46; attempt++) {
-    const x = (random() * 2 - 1) * (TOWN_LAYOUT.extent + 8);
-    const z = (random() * 2 - 1) * (TOWN_LAYOUT.extent + 8);
-    if (blocked(x, z)) continue;
-    const scale = 0.8 + random() * 0.6;
-    const t = trunk.createInstance(`tree-trunk-${placed}`);
-    t.position.set(x, 1.2 * scale, z);
-    t.scaling.setAll(scale);
-    const c = canopy.createInstance(`tree-canopy-${placed}`);
-    c.position.set(x, 3.6 * scale, z);
-    c.scaling.setAll(scale);
-    c.rotation.y = random() * Math.PI;
-    t.freezeWorldMatrix();
-    c.freezeWorldMatrix();
-    placed++;
-  }
-
-  // Lamps ring the plaza.
-  const lampCount = 8;
-  for (let i = 0; i < lampCount; i++) {
-    const angle = (i / lampCount) * Math.PI * 2 + Math.PI / lampCount;
-    const r = TOWN_LAYOUT.plazaRadius + 0.8;
-    const x = Math.cos(angle) * r;
-    const z = Math.sin(angle) * r;
-    const p = post.createInstance(`lamp-post-${i}`);
-    p.position.set(x, 1.6, z);
-    const b = bulb.createInstance(`lamp-bulb-${i}`);
-    b.position.set(x, 3.3, z);
-    p.freezeWorldMatrix();
-    b.freezeWorldMatrix();
-  }
-}
-
-function distanceToSegment(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
-  const dx = bx - ax;
-  const dz = bz - az;
-  const lengthSq = dx * dx + dz * dz;
-  const t = lengthSq === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / lengthSq));
-  return Math.hypot(px - (ax + t * dx), pz - (az + t * dz));
-}
