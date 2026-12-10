@@ -8,9 +8,9 @@ import { RouteErrorPage } from '@/components/RouteErrorPage';
  * Routes
  *   /                 intro
  *   /worlds           choose a world (can be revisited any time to switch)
- *   /world/:worldId   the 3D town (lazy: pulls in Babylon.js only here)
- *
- * Planned: /world/:worldId/:buildingId for interiors (Milestone 4).
+ *   /world/:worldId             the 3D town (lazy: pulls in Babylon.js only here);
+ *                               ?from=<building> starts you outside that building's door
+ *   /world/:worldId/:placeId    a building interior (e.g. /world/fantasy/library)
  */
 export const router = createBrowserRouter([
   {
@@ -22,6 +22,13 @@ export const router = createBrowserRouter([
       { path: '/worlds', element: <WorldSelectionPage /> },
       {
         path: '/world/:worldId',
+        lazy: async () => {
+          const { WorldPage } = await import('@/features/town/WorldPage');
+          return { Component: WorldPage };
+        },
+      },
+      {
+        path: '/world/:worldId/:placeId',
         lazy: async () => {
           const { WorldPage } = await import('@/features/town/WorldPage');
           return { Component: WorldPage };

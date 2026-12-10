@@ -96,6 +96,22 @@ export class FollowCamera {
     return this.camera.alpha;
   }
 
+  /** Tree crowns and the like: the camera glides in front of them instead of entering them. */
+  private soft: SoftObstacleGrid | null = null;
+  setSoftObstacles(spheres: readonly SoftObstacle[]): void {
+    this.soft = spheres.length ? new SoftObstacleGrid(spheres) : null;
+  }
+
+  /** Seconds the arm has been clear; the camera waits a moment before easing back out. */
+  private clearFor = 0;
+  /** Extra downward tilt added while zoomed out so buildings don't block the aerial view. */
+  private crane = 0;
+
+  /** 0 when the camera is at a comfortable distance, 1 when pressed right up behind the avatar. */
+  get closeness(): number {
+    return clamp((2.4 - this.camera.radius) / 1.4, 0, 1);
+  }
+
   update(focus: Vector3, dt: number, blockers: readonly AbstractMesh[]): void {
     const o = this.options;
     const c = this.camera;
@@ -105,7 +121,7 @@ export class FollowCamera {
     // The further out you zoom, the more the camera looks down: a wide view
     // becomes an aerial one instead of a long look at whatever is behind you.
     const maxBeta = 1.5 - clamp((this.preferredRadius - 14) / 40, 0, 1) * 0.6;
-    if (!this.goal && c.beta > maxBeta) c.beta = approach(c.beta, maxBeta, 6, dt);
+    if (!this.goal && c.beta > maxBeta) c.beta = approach(c.beta, maxBeta, 4, dt);
     if (this.goal) {
       this.preferredRadius = approach(this.preferredRadius, this.goal.radius, 3.5, dt);
       c.beta = approach(c.beta, this.goal.beta, 3.5, dt);
@@ -115,34 +131,92 @@ export class FollowCamera {
     // Ease the look-at point after the avatar (slightly faster vertically).
     const t = c.target;
     const goal = focus.add(new Vector3(0, o.targetHeight, 0));
-    c.target.set(approach(t.x, goal.x, 14, dt), approach(t.y, goal.y, 20, dt), approach(t.z, goal.z, 14, dt));
+    c.target.set(approach(t.x, goal.x, 12, dt), approach(t.y, goal.y, 10, dt), approach(t.z, goal.z, 12, dt));
 
-    // Ray from the look-at point toward where the camera wants to be.
-    const dir = new Vector3(
-      Math.cos(c.alpha) * Math.sin(c.beta),
-      Math.cos(c.beta),
-      Math.sin(c.alpha) * Math.sin(c.beta),
-    );
-    this.ray.origin.copyFrom(c.target);
-    this.ray.direction.copyFrom(dir);
-    this.ray.length = this.preferredRadius;
-
-    let allowed = this.preferredRadius;
-    for (const mesh of blockers) {
-      // Cheap reject: only blockers within reach of the camera arm.
-      const sphere = mesh.getBoundingInfo().boundingSphere;
-      if (Vector3.Distance(sphere.centerWorld, c.target) > this.preferredRadius + sphere.radiusWorld) continue;
-      const hit = this.ray.intersectsMesh(mesh, true);
-      if (hit.hit && hit.distance < allowed) allowed = hit.distance;
+    // Zoomed out, a building in the way tilts the camera to look more steeply
+    // down (a crane shot) rather than yanking it in close.
+    const aerial = this.preferredRadius > 16 && !this.goal;
+    const userBeta = c.beta + this.crane;
+    let craneGoal = 0;
+    if (aerial) {
+      for (let k = 0; k <= 6; k++) {
+        const tilt = k * 0.1;
+        const b = Math.max(0.1, userBeta - tilt);
+        if (this.probe(c.alpha, b, this.preferredRadius, blockers, false).allowed >= this.preferredRadius - 0.01) {
+          craneGoal = userBeta - b;
+          break;
+        }
+        craneGoal = userBeta - b;
+      }
     }
-    // Stay a little in front of the wall so the near plane doesn't cut into it.
-    const blocked = allowed < this.preferredRadius;
-    const desired = blocked ? Math.max(o.minOcclusionDistance, allowed - 0.3) : this.preferredRadius;
+    const newCrane = approach(this.crane, craneGoal, 2.5, dt);
+    c.beta = userBeta - newCrane;
+    this.crane = newCrane;
 
-    // Snap in immediately (never show the inside of a wall), ease back out.
-    const next = desired < c.radius ? desired : approach(c.radius, desired, 4, dt);
+    const { allowed, hits, dir } = this.probe(c.alpha, c.beta, this.preferredRadius, blockers, true);
+    const blocked = allowed < this.preferredRadius - 0.01;
+    const desired = blocked ? Math.max(o.minOcclusionDistance, allowed) : this.preferredRadius;
+
+    let next: number;
+    if (desired < c.radius) {
+      this.clearFor = 0;
+      // Glide in quickly; only snap if the camera would otherwise sit inside a wall.
+      // Quick but never a jump: at most ~24 m/s of zoom.
+      next = Math.max(approach(c.radius, desired, 10, dt), c.radius - 24 * dt);
+      const p = c.target.add(dir.scale(next));
+      for (const h of hits) {
+        if (h.distance < next && insideLocalBox(h.mesh, p)) {
+          next = Math.max(o.minOcclusionDistance, h.distance - 0.15);
+        }
+      }
+    } else {
+      this.clearFor += dt;
+      next = this.clearFor > 0.5 ? approach(c.radius, desired, 1.8, dt) : c.radius;
+    }
     c.radius = next;
     this.lastSetRadius = next;
+    // A touch wider when pressed close, so tight spots (balconies, alleys) still show the room.
+    c.fov = 0.9 + 0.18 * this.closeness;
+  }
+
+  /**
+   * How far the camera can be from the look-at point along (alpha, beta).
+   * Casts five parallel rays (a thick probe) so thin edges and corners don't
+   * make the camera flicker, and stops short of tree crowns.
+   * `hits` are what the centre ray passes through, to check the camera never ends up inside one.
+   */
+  private probe(alpha: number, beta: number, length: number, blockers: readonly AbstractMesh[], thick: boolean): { allowed: number; hits: { mesh: AbstractMesh; distance: number }[]; dir: Vector3 } {
+    const c = this.camera;
+    const dir = new Vector3(Math.cos(alpha) * Math.sin(beta), Math.cos(beta), Math.sin(alpha) * Math.sin(beta));
+    const right = Vector3.Cross(dir, Vector3.Up());
+    if (right.lengthSquared() < 1e-6) right.set(1, 0, 0);
+    right.normalize();
+    const up = Vector3.Cross(right, dir).normalize();
+    const offsets = thick ? [Vector3.Zero(), right.scale(0.35), right.scale(-0.35), up.scale(0.3), up.scale(-0.3)] : [Vector3.Zero()];
+    const MARGIN = 0.35;
+    let allowed = length;
+    const hits: { mesh: AbstractMesh; distance: number }[] = [];
+    const near = blockers.filter((mesh) => {
+      const sphere = mesh.getBoundingInfo().boundingSphere;
+      return Vector3.Distance(sphere.centerWorld, c.target) <= length + sphere.radiusWorld + 1;
+    });
+    for (const off of offsets) {
+      this.ray.origin.copyFrom(c.target).addInPlace(off);
+      this.ray.direction.copyFrom(dir);
+      this.ray.length = length;
+      for (const mesh of near) {
+        const hit = this.ray.intersectsMesh(mesh, false);
+        if (!hit.hit) continue;
+        const d = hit.distance - MARGIN;
+        if (d < allowed) allowed = d;
+        if (off === offsets[0]) hits.push({ mesh, distance: hit.distance });
+      }
+    }
+    if (this.soft) {
+      const s = this.soft.firstHit(c.target, dir, length);
+      if (s !== null && s - 0.5 < allowed) allowed = s - 0.5;
+    }
+    return { allowed: Math.max(0, allowed), hits, dir };
   }
 
   dispose(): void {
@@ -151,6 +225,67 @@ export class FollowCamera {
   }
 }
 
+/** Is a world point inside the mesh's own (oriented) bounding box? Exact for the box blockers. */
+function insideLocalBox(mesh: AbstractMesh, p: Vector3): boolean {
+  const local = Vector3.TransformCoordinates(p, mesh.getWorldMatrix().clone().invert());
+  const { minimum, maximum } = mesh.getBoundingInfo().boundingBox;
+  const m = 0.05;
+  return local.x > minimum.x - m && local.x < maximum.x + m && local.y > minimum.y - m && local.y < maximum.y + m && local.z > minimum.z - m && local.z < maximum.z + m;
+}
+
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
+}
+
+export interface SoftObstacle {
+  x: number;
+  y: number;
+  z: number;
+  r: number;
+}
+
+/** Spheres bucketed on a coarse grid, for quick "where does this ray first enter a crown" tests. */
+class SoftObstacleGrid {
+  private readonly cells = new Map<string, SoftObstacle[]>();
+  private static readonly CELL = 12;
+  constructor(spheres: readonly SoftObstacle[]) {
+    for (const s of spheres) {
+      const k = this.key(Math.floor(s.x / SoftObstacleGrid.CELL), Math.floor(s.z / SoftObstacleGrid.CELL));
+      const list = this.cells.get(k) ?? [];
+      list.push(s);
+      this.cells.set(k, list);
+    }
+  }
+  private key(i: number, j: number) {
+    return `${i},${j}`;
+  }
+  /** Distance along the ray where it first enters a sphere, or null. Ignores spheres that hold the origin. */
+  firstHit(origin: Vector3, dir: Vector3, length: number): number | null {
+    const C = SoftObstacleGrid.CELL;
+    const ex = origin.x + dir.x * length;
+    const ez = origin.z + dir.z * length;
+    const i0 = Math.floor((Math.min(origin.x, ex) - 8) / C);
+    const i1 = Math.floor((Math.max(origin.x, ex) + 8) / C);
+    const j0 = Math.floor((Math.min(origin.z, ez) - 8) / C);
+    const j1 = Math.floor((Math.max(origin.z, ez) + 8) / C);
+    if ((i1 - i0 + 1) * (j1 - j0 + 1) > 120) return null;
+    let best: number | null = null;
+    for (let i = i0; i <= i1; i++) {
+      for (let j = j0; j <= j1; j++) {
+        for (const s of this.cells.get(this.key(i, j)) ?? []) {
+          const ox = origin.x - s.x;
+          const oy = origin.y - s.y;
+          const oz = origin.z - s.z;
+          const c = ox * ox + oy * oy + oz * oz - s.r * s.r;
+          if (c <= 0) continue; // the avatar's head is inside this crown: ignore it
+          const b = ox * dir.x + oy * dir.y + oz * dir.z;
+          const disc = b * b - c;
+          if (disc < 0) continue;
+          const t = -b - Math.sqrt(disc);
+          if (t > 0 && t < length && (best === null || t < best)) best = t;
+        }
+      }
+    }
+    return best;
+  }
 }

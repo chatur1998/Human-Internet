@@ -72,6 +72,34 @@ export function createSky(
   discMat.disableLighting = true;
   discMat.fogEnabled = false;
   discMat.backFaceCulling = false;
+  // The moon: big, pale and storybook-cratered, with a soft halo.
+  const moonTex = new DynamicTexture('moon-tex', { width: 256, height: 256 }, scene, true);
+  {
+    const ctx = moonTex.getContext() as CanvasRenderingContext2D;
+    const halo = ctx.createRadialGradient(128, 128, 40, 128, 128, 128);
+    halo.addColorStop(0, 'rgba(220,225,255,0.55)');
+    halo.addColorStop(1, 'rgba(200,190,255,0)');
+    ctx.fillStyle = halo;
+    ctx.fillRect(0, 0, 256, 256);
+    const face = ctx.createRadialGradient(112, 108, 4, 128, 128, 58);
+    face.addColorStop(0, '#ffffff');
+    face.addColorStop(1, '#d9dcf2');
+    ctx.fillStyle = face;
+    ctx.beginPath();
+    ctx.arc(128, 128, 56, 0, Math.PI * 2);
+    ctx.fill();
+    const r = createRandom(7);
+    for (let i = 0; i < 14; i++) {
+      const a = r() * Math.PI * 2;
+      const d = r() * 44;
+      ctx.fillStyle = `rgba(150,155,190,${0.25 + r() * 0.3})`;
+      ctx.beginPath();
+      ctx.arc(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, 3 + r() * 9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    moonTex.hasAlpha = true;
+    moonTex.update();
+  }
   const disc = CreatePlane('sun-disc', { size: 110 }, scene);
   disc.material = discMat;
   disc.billboardMode = Mesh.BILLBOARDMODE_ALL;
@@ -116,6 +144,25 @@ export function createSky(
       for (const ox of [-1024, 0, 1024]) ctx.fillRect(u + ox - 340, 0, 680, 512);
     }
     if (s.stars > 0.02) {
+      // Faint ribbons of enchanted light: violet and teal, like an aurora.
+      ctx.globalCompositeOperation = 'lighter';
+      for (const [hue, phase, y0] of [
+        ['120,90,220', 0, 120],
+        ['70,200,190', 2.1, 150],
+        ['200,110,220', 4.2, 95],
+      ] as const) {
+        for (let x = 0; x < 1024; x += 6) {
+          const y = y0 + Math.sin(x / 140 + phase) * 30 + Math.sin(x / 47 + phase * 2) * 8;
+          const band = ctx.createLinearGradient(0, y - 60, 0, y + 10);
+          const a = 0.11 * s.stars * (0.5 + 0.5 * Math.sin(x / 90 + phase * 3));
+          band.addColorStop(0, `rgba(${hue},0)`);
+          band.addColorStop(0.8, `rgba(${hue},${a})`);
+          band.addColorStop(1, `rgba(${hue},0)`);
+          ctx.fillStyle = band;
+          ctx.fillRect(x, y - 60, 6, 70);
+        }
+      }
+      ctx.globalCompositeOperation = 'source-over';
       for (const star of stars) {
         ctx.globalAlpha = star.a * s.stars * (1 - star.y / 260);
         ctx.fillStyle = '#ffffff';
@@ -147,8 +194,10 @@ export function createSky(
       const from = s.isNight ? s.lightFrom : s.sunFrom;
       disc_dir = new Vector3(from[0], from[1], from[2]);
       disc.isVisible = from[1] > -0.05;
-      discMat.emissiveColor = s.isNight ? new Color3(0.75, 0.8, 1) : color3(mixHex(s.lightColor, '#ffffff', 0.35));
-      disc.scaling.setAll(s.isNight ? 0.45 : 1);
+      discMat.emissiveColor = s.isNight ? new Color3(0.95, 0.95, 1) : color3(mixHex(s.lightColor, '#ffffff', 0.35));
+      discMat.emissiveTexture = s.isNight ? moonTex : discTex;
+      discMat.opacityTexture = s.isNight ? moonTex : discTex;
+      disc.scaling.setAll(s.isNight ? 1.25 : 1);
 
       // Lanterns: dim and unlit by day, warm and glowing at night.
       const lamp = color3(lampColor);
@@ -164,6 +213,7 @@ export function createSky(
     },
     dispose() {
       dome.dispose(false, true);
+      moonTex.dispose();
       disc.dispose(false, true);
     },
   };

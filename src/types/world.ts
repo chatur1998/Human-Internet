@@ -178,7 +178,14 @@ export interface WorldConfig {
    */
   colorGrade?: { vignette: number; saturation: number; warmth: number };
   /** Ground surface for the outer lanes/ring road ('dirt' feels older). */
-  laneSurface?: 'cobble' | 'dirt';
+  laneSurface?: 'cobble' | 'dirt' | 'paving';
+  /**
+   * Procedural look for worlds without (enough) models: 'storybook' builds
+   * pastel townhouses, puffy trees, cafés, a carousel and a Ferris wheel.
+   */
+  look?: 'storybook' | 'solarpunk';
+  /** The enchantment layer: magic, lights and moving things that bring the town to life. */
+  enchantments?: 'fantasy' | 'storybook' | 'solarpunk';
   /** Content ID of the ambient/background track (Milestone 5+). */
   ambienceTrackId?: string;
 }

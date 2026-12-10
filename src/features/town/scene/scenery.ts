@@ -13,9 +13,11 @@ import {
 } from '@/engine/babylon';
 import { type AssetLibrary, type ModelInstance, placeModel } from '@/engine/assets/AssetLibrary';
 import type { WorldConfig } from '@/types/world';
+import type { Collider2D } from '@/engine/movement/collision2d';
 import { color3 } from '@/utils/color';
 import type { Placement, SceneryKind, TownPlan } from '../townPlan';
 import { type FarmKind, createFarmProps } from './farm';
+import type { StorybookLook } from './storybook';
 
 const isFarmKind = (k: SceneryKind): k is FarmKind => k === 'cart' || k === 'hay' || k === 'haystack' || k === 'trough';
 
@@ -31,9 +33,18 @@ export interface SceneryResult {
   lampPools: StandardMaterial;
   /** Invisible boxes the follow camera keeps in front of (buildings, walls). */
   cameraBlockers: AbstractMesh[];
+  /** Meshes of stepped buildings, walked on as real geometry instead of a box. */
+  terrainMeshes: AbstractMesh[];
+  /** Plan colliders those buildings no longer need. */
+  replacedColliders: Collider2D[];
   /** Clouds drift; the scene moves them each frame. */
   clouds: TransformNode[];
+  /** The procedural storybook look, when the world uses one (it animates). */
+  look: StorybookLook | null;
 }
+
+/** Buildings whose models have front steps/porches: walked on as real geometry. */
+const STEPPED = new Set<SceneryKind>(['house', 'inn', 'workshop', 'construction']);
 
 /** Small decoration: finer chunks, and not drawn far away. */
 const SMALL = new Set<SceneryKind>(['grass', 'flowers', 'bush', 'crop', 'rock']);
@@ -47,9 +58,12 @@ export function buildScenery(
   plan: TownPlan,
   library: AssetLibrary,
   shadows: ShadowGenerator,
+  look: StorybookLook | null = null,
 ): SceneryResult {
   const clouds: TransformNode[] = [];
   const cameraBlockers: AbstractMesh[] = [];
+  const terrainMeshes: AbstractMesh[] = [];
+  const replacedColliders: Collider2D[] = [];
   const fallback = createFallbacks(scene, world);
   const farm = createFarmProps(scene, shadows);
   const procedural = new Set(world.proceduralProps ?? []);
@@ -75,6 +89,10 @@ export function buildScenery(
       if (p.y) model.root.position.y = p.y;
       if (CAMERA_SOLID.has(p.kind)) cameraBlockers.push(cameraBlockerFor(model, `${p.kind}-${cameraBlockers.length}`));
       const meshes = model.root.getChildMeshes(false);
+      if (STEPPED.has(p.kind) && p.collider) {
+        terrainMeshes.push(...meshes);
+        replacedColliders.push(p.collider);
+      }
       for (const mesh of meshes) {
         mesh.isPickable = false;
         if (mesh.getClassName() !== 'InstancedMesh') mesh.receiveShadows = true;
@@ -88,8 +106,10 @@ export function buildScenery(
       farm.place(p as Placement & { kind: FarmKind });
       continue;
     }
+    if (look?.place(p, shadows)) continue;
     fallback.place(p, shadows);
   }
+  if (look) cameraBlockers.push(...look.cameraBlockers);
 
   // Bulk decoration never casts shadows: a thin-instance host is drawn whole in
   // the shadow pass, so one forest host would mean hundreds of trees there.
@@ -105,7 +125,7 @@ export function buildScenery(
 
   const lampMaterials = buildLamps(scene, world, plan, library, shadows);
   const lampPools = buildLampPools(scene, plan);
-  return { lampMaterials, lampPools, clouds, cameraBlockers };
+  return { lampMaterials, lampPools, clouds, cameraBlockers, terrainMeshes, replacedColliders, look };
 }
 
 /** Procedural lantern posts (until a world has a lamp model). */
@@ -126,7 +146,7 @@ function buildLamps(scene: Scene, world: WorldConfig, plan: TownPlan, library: A
   }
 
   const metal = new StandardMaterial('lantern-metal', scene);
-  metal.diffuseColor = color3(world.buildingStyle.trimEmissive ? '#2a3150' : '#2b2622');
+  metal.diffuseColor = color3(world.look === 'solarpunk' ? '#e8e4dc' : world.buildingStyle.trimEmissive ? '#2a3150' : '#2b2622');
   metal.specularColor.set(0.15, 0.15, 0.15);
 
   const post = CreateCylinder('lamp-post', { diameterTop: 0.14, diameterBottom: 0.22, height: 3.3, tessellation: 8 }, scene);

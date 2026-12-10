@@ -43,7 +43,8 @@ export function buildGround(
   receivers.push(ground);
 
   // Streets
-  const cobble = paintCobbles(scene, 'street-cobbles', env.pathColor);
+  const paving = world.laneSurface === 'paving';
+  const cobble = paving ? paintPaving(scene, 'street-paving', env.pathColor) : paintCobbles(scene, 'street-cobbles', env.pathColor);
   const streetMat = new StandardMaterial('street', scene);
   streetMat.diffuseTexture = cobble;
   streetMat.specularColor.set(0.03, 0.03, 0.03);
@@ -93,7 +94,7 @@ export function buildGround(
   }
 
   // Square: cobbled disc with a stone kerb.
-  const plazaTex = paintCobbles(scene, 'plaza-cobbles', env.plazaColor, 1.15);
+  const plazaTex = paving ? paintPaving(scene, 'plaza-paving', env.plazaColor) : paintCobbles(scene, 'plaza-cobbles', env.plazaColor, 1.15);
   const plazaMat = new StandardMaterial('plaza', scene);
   plazaMat.diffuseTexture = plazaTex;
   plazaMat.specularColor.set(0.03, 0.03, 0.03);
@@ -208,6 +209,42 @@ function paintCobbles(scene: Scene, name: string, base: `#${string}`, stoneScale
       }
     }
   }
+  tex.update();
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  tex.anisotropicFilteringLevel = 8;
+  return tex;
+}
+
+/** Large pale slabs in a running bond with fine seams and the odd inlaid tile: smooth, modern paving. */
+function paintPaving(scene: Scene, name: string, base: `#${string}`): DynamicTexture {
+  const size = 512;
+  const tex = new DynamicTexture(name, { width: size, height: size }, scene, true);
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  const random = createRandom(name.length * 61);
+  ctx.fillStyle = mixHex(base, '#8a8f96', 0.35);
+  ctx.fillRect(0, 0, size, size);
+  const rows = 4;
+  const rowH = size / rows;
+  for (let r = 0; r < rows; r++) {
+    const cols = 2;
+    const colW = size / cols;
+    const shift = (r % 2) * colW * 0.5;
+    for (let c = -1; c <= cols; c++) {
+      const x = c * colW + shift;
+      const tint = (random() - 0.5) * 0.12;
+      ctx.fillStyle = tint > 0 ? mixHex(base, '#ffffff', tint) : mixHex(base, '#9aa0a8', -tint);
+      if (random() < 0.025) ctx.fillStyle = mixHex(base, '#7fd6c8', 0.25);
+      ctx.fillRect(x + 3, r * rowH + 3, colW - 6, rowH - 6);
+    }
+  }
+  // Faint stone grain.
+  ctx.globalAlpha = 0.08;
+  for (let i = 0; i < 3000; i++) {
+    ctx.fillStyle = random() < 0.5 ? '#ffffff' : '#6a6f78';
+    ctx.fillRect(random() * size, random() * size, 1 + random() * 2, 1 + random() * 2);
+  }
+  ctx.globalAlpha = 1;
   tex.update();
   tex.wrapU = Texture.WRAP_ADDRESSMODE;
   tex.wrapV = Texture.WRAP_ADDRESSMODE;

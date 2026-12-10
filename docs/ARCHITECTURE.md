@@ -67,6 +67,19 @@ any slot without a file uses placeholder geometry
 (`engine/assets/AssetLibrary.ts`). A world's optional `dayCycle` keyframes
 drive lighting by local time (`engine/environment/dayCycle.ts`).
 
+Two more optional config fields give a world its character without models:
+
+- `look` (`'storybook'` | `'solarpunk'`): a procedural builder used for any
+  slot without a model (`town/scene/storybook.ts`, `solarpunk.ts`). It builds
+  one merged, vertex-coloured mesh per archetype (a townhouse of a given
+  footprint, a tree variant, a café table…) and places instances of it, so a
+  whole town costs a few dozen draw calls. Same placements, colliders and
+  doors as every other world.
+- `enchantments` (`'fantasy'` | `'storybook'` | `'solarpunk'`): the moving,
+  glowing layer on top (`town/scene/whimsy.ts`): wizard's tower, mushrooms,
+  fireflies, sky lanterns; string lights, balloons, birds; floating islands,
+  sky koi, drones. Effects fade with a `night` factor from the day cycle.
+
 ## 3. Folder structure
 
 ```

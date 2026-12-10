@@ -19,31 +19,34 @@ import {
   Vector3,
 } from '@/engine/babylon';
 import { AssetLibrary, type ModelInstance, placeModel } from '@/engine/assets/AssetLibrary';
-import { FollowCamera } from '@/engine/camera/followCamera';
-import { KeyboardControls } from '@/engine/controls/keyboard';
 import { type SkyKeyframe, type SkyState, currentHour, skyAt } from '@/engine/environment/dayCycle';
 import { activeTrigger } from '@/engine/interactions/proximity';
 import type { ManagedScene, SceneFactory } from '@/engine/scene/types';
-import { AvatarMotion } from '@/features/avatar/avatarMotion';
-import { createAvatarRig } from '@/features/avatar/avatarRig';
+import type { PlaceHooks } from '@/features/places/types';
+import { MeshTerrain } from '@/engine/movement/meshTerrain';
+import { createPlayer } from '@/features/avatar/player';
 import type { AssetKey, WorldConfig } from '@/types/world';
 import { color3, color4 } from '@/utils/color';
 import { buildGround } from './scene/ground';
 import { buildScenery, cameraBlockerFor } from './scene/scenery';
 import { createSky } from './scene/sky';
 import { createVillagers } from './scene/villagers';
-import { type BuildingDefinition, type BuildingId, TOWN_LAYOUT, facingYaw } from './townLayout';
-import { LANDMARK, doorTriggers, townBounds, townColliders, townPlan } from './townPlan';
+import { buildWhimsy } from './scene/whimsy';
+import { createSolarpunkLook, solarpunkBuilding, solarpunkLandmark } from './scene/solarpunk';
+import { type StorybookLook, createStorybookLook, storybookBuilding, storybookFountain } from './scene/storybook';
+import { type BuildingDefinition, type BuildingId, TOWN_LAYOUT, doorPoint, facingYaw } from './townLayout';
+import { LANDMARK, buildingColliders, doorTriggers, townBounds, townPlan } from './townPlan';
 
 declare global {
   interface Window {
     /** Dev-only debug handle for the running town (see townSceneFactory). */
     __town?: {
-      position: { x: number; z: number };
+      position: { x: number; z: number; y?: number };
       yaw: number;
       activeDoor: string | null;
       cameraRadius: number;
       scene: Scene;
+      terrain?: unknown;
       setHour: (hour: number) => void;
       overview: (alpha: number, beta: number, radius: number, target?: [number, number, number]) => void;
     };
@@ -51,15 +54,21 @@ declare global {
 }
 
 /** How the town talks to the React HUD around it. */
-export interface TownSceneHooks {
-  /** Asset download progress, 0..1. */
-  onProgress?: (progress: number) => void;
-  /** The door the avatar is standing at, or null. */
-  onPromptChange?: (door: { id: BuildingId; label: string } | null) => void;
-  /** Player pressed the interact key at a door. */
-  onInteract?: (id: BuildingId) => void;
-  /** Always-run was toggled with R. */
-  onRunModeChange?: (alwaysRun: boolean) => void;
+export type TownSceneHooks = PlaceHooks;
+
+/** Enterable buildings whose models have front steps, walked on as real geometry. */
+const STEPPED_BUILDINGS = new Set<BuildingId>(['library', 'music-room']);
+
+/** Where the avatar starts: the town gate, or just outside a building it left. */
+function spawnPoint(from?: BuildingId): { x: number; z: number; yaw: number } {
+  const building = from && TOWN_LAYOUT.buildings.find((b) => b.id === from && b.enabled);
+  if (building) {
+    const [x, z] = doorPoint(building, 2.4);
+    // Facing away from the door, toward the square.
+    return { x, z, yaw: facingYaw(building) };
+  }
+  const [x, z] = TOWN_LAYOUT.spawnPoint;
+  return { x, z, yaw: 0 };
 }
 
 /** Shadows are rendered in a box this big around the player (metres). */
@@ -73,7 +82,12 @@ const SHADOW_RANGE = 55;
  * Every model slot uses the world's GLBs if they exist and simple
  * placeholder geometry if not, so any world is playable before its art is in.
  */
-export function townSceneFactory(world: WorldConfig, hooks: TownSceneHooks = {}): SceneFactory {
+export interface TownSceneOptions {
+  /** Start just outside this building's door (coming back out of it). */
+  spawnAt?: BuildingId;
+}
+
+export function townSceneFactory(world: WorldConfig, hooks: TownSceneHooks = {}, options: TownSceneOptions = {}): SceneFactory {
   return async (engine) => {
     const scene = new Scene(engine);
     const env = world.environment;
@@ -134,12 +148,19 @@ export function townSceneFactory(world: WorldConfig, hooks: TownSceneHooks = {})
 
     const rural = library.has('crop') || (world.proceduralProps ?? []).includes('crop') || world.laneSurface === 'dirt';
     buildGround(scene, world, plan.streets, rural ? plan.fields : []);
-    buildLandmark(scene, library, materials, shadows);
+    const look = world.look === 'storybook' ? createStorybookLook(scene, glow) : world.look === 'solarpunk' ? createSolarpunkLook(scene, glow) : null;
+    if (look && world.look === 'storybook') storybookFountain(scene, glow, shadows, look);
+    else if (look) solarpunkLandmark(scene, glow, shadows, look);
+    else buildLandmark(scene, library, materials, shadows);
     const blockers: AbstractMesh[] = [];
+    // Per enabled building (same order as buildingColliders()): its meshes if
+    // it has steps and is walked on as terrain, else null.
+    const mainBuildingTerrain: (AbstractMesh[] | null)[] = [];
     for (const building of TOWN_LAYOUT.buildings) {
       if (!building.enabled) continue;
-      const { sign, model } = buildBuilding(scene, world, building, library, materials, shadows);
+      const { sign, model } = buildBuilding(scene, world, building, library, materials, shadows, look);
       glow.addExcludedMesh(sign);
+      mainBuildingTerrain.push(model && STEPPED_BUILDINGS.has(building.id) ? model.root.getChildMeshes(false) : null);
       if (model) {
         blockers.push(cameraBlockerFor(model, building.id));
         continue;
@@ -155,9 +176,12 @@ export function townSceneFactory(world: WorldConfig, hooks: TownSceneHooks = {})
         ),
       );
     }
-    const scenery = buildScenery(scene, world, plan, library, shadows);
+    const scenery = buildScenery(scene, world, plan, library, shadows, look);
     // Only lantern glass glows; otherwise the glow pass would redraw every mesh.
     for (const m of scene.meshes) if (m.material && scenery.lampMaterials.includes(m.material as StandardMaterial)) glow.addIncludedOnlyMesh(m as Mesh);
+
+    const whimsy = world.enchantments ? buildWhimsy(scene, glow, shadows, plan, world.enchantments) : null;
+    if (whimsy) blockers.push(...whimsy.cameraBlockers);
 
     // Sky and time of day
     const sky = createSky(scene, { sun, ambient }, glow, scenery.lampMaterials, scenery.lampPools, env.lampColor);
@@ -168,37 +192,56 @@ export function townSceneFactory(world: WorldConfig, hooks: TownSceneHooks = {})
       return { ...state, lightFrom: [d.x, d.y, d.z], sunFrom: [d.x, d.y, d.z], isNight: false };
     };
     let hourOverride: number | null = null;
+    // 0 by day, 1 in deep night: fades the night-time enchantments in and out.
+    let night = 0;
     const applySky = () => {
       const state = world.dayCycle ? skyAt(world.dayCycle, hourOverride ?? currentHour()) : fixedLook();
       sky.apply(state);
+      night = Math.min(1, Math.max(state.stars, state.lampGlow * 0.6));
     };
     applySky();
     // The clock moves slowly; refreshing every 20 s is plenty.
     const skyTimer = window.setInterval(applySky, 20_000);
 
-    // Avatar, camera, controls
-    const [spawnX, spawnZ] = TOWN_LAYOUT.spawnPoint;
-    const motion = new AvatarMotion({ x: spawnX, z: spawnZ }, 0, townColliders(), townBounds());
-    const rig = createAvatarRig(scene, world, library, shadows);
-    rig.root.position.set(spawnX, 0, spawnZ);
-
-    const camera = new FollowCamera(scene, canvas, rig.root.position);
+    // Avatar, camera, controls. Buildings with steps are walked on as real
+    // geometry (terrain); everything else uses its simple 2D collider.
+    const replaced = new Set(scenery.replacedColliders);
+    const colliders = [
+      ...buildingColliders().filter((_, i) => !mainBuildingTerrain[i]),
+      ...plan.colliders.filter((c) => !replaced.has(c)),
+      ...(whimsy?.colliders ?? []),
+    ];
+    const terrain = new MeshTerrain([...scenery.terrainMeshes, ...mainBuildingTerrain.flatMap((m) => m ?? [])]);
+    const spawn = spawnPoint(options.spawnAt);
+    const player = createPlayer(scene, canvas, world, library, shadows, {
+      spawn: { x: spawn.x, z: spawn.z },
+      yaw: spawn.yaw,
+      colliders,
+      bounds: townBounds(),
+      terrain,
+      onAction: (action) => {
+        if (action === 'interact' && activeDoor) hooks.onInteract?.(activeDoor.id);
+        if (action === 'toggle-run') hooks.onRunModeChange?.(player.controls.alwaysRun);
+      },
+    });
+    const { motion, rig, camera } = player;
     camera.camera.maxZ = 1600;
-    scene.activeCamera = camera.camera;
-    const controls = new KeyboardControls();
+    // Tree crowns: the camera glides in front of them rather than into the leaves.
+    const crown = world.look ? { at: 0.8, r: 0.32 } : { at: 0.62, r: 0.33 };
+    camera.setSoftObstacles(
+      plan.placements
+        .filter((p) => (p.kind === 'tree' || p.kind === 'pine' || p.kind === 'forest-tree' || p.kind === 'forest-pine') && Math.max(Math.abs(p.x), Math.abs(p.z)) < 110)
+        .map((p) => {
+          const h = p.fit.height ?? 7;
+          const pine = p.kind === 'pine' || p.kind === 'forest-pine';
+          return { x: p.x, y: h * (pine ? 0.45 : crown.at), z: p.z, r: h * (pine ? 0.24 : crown.r) };
+        }),
+    );
 
     const villagers = createVillagers(plan.villagers, library, shadows);
 
     const doors = doorTriggers();
     let activeDoor: (typeof doors)[number] | null = null;
-    const offAction = controls.onAction((action) => {
-      if (action === 'interact' && activeDoor) hooks.onInteract?.(activeDoor.id);
-      if (action === 'toggle-map') camera.toggleOverhead();
-      if (action === 'toggle-run') {
-        controls.alwaysRun = !controls.alwaysRun;
-        hooks.onRunModeChange?.(controls.alwaysRun);
-      }
-    });
 
     // Shadow box follows the player, snapped to whole texels so edges don't shimmer.
     const texel = (SHADOW_RANGE * 2) / 2048;
@@ -210,17 +253,14 @@ export function townSceneFactory(world: WorldConfig, hooks: TownSceneHooks = {})
     };
 
     let time = 0;
-    let freeCamera = false;
     const tick = scene.onBeforeRenderObservable.add(() => {
       // Clamp so a background tab returning doesn't teleport the avatar.
       const dt = Math.min(engine.getDeltaTime() / 1000, 0.1);
       time += dt;
-      motion.update(dt, controls.intent, camera.alpha);
-      rig.root.position.set(motion.position.x, 0, motion.position.z);
-      rig.root.rotation.y = motion.yaw;
-      rig.update(motion.speed, dt);
-      if (!freeCamera) camera.update(rig.root.position, dt, blockers);
+      player.update(dt, blockers);
       villagers.update(dt, motion.position);
+      whimsy?.update(dt, time, night);
+      scenery.look?.update(dt, time, night);
       updateShadowBox();
       sky.follow(camera.camera.position);
       scenery.clouds.forEach((c, i) => {
@@ -231,14 +271,17 @@ export function townSceneFactory(world: WorldConfig, hooks: TownSceneHooks = {})
       const door = activeTrigger(motion.position, doors, activeDoor);
       if (door !== activeDoor) {
         activeDoor = door;
-        hooks.onPromptChange?.(door ? { id: door.id, label: door.label } : null);
+        hooks.onPromptChange?.(door ? { id: door.id, action: `enter the ${door.label}` } : null);
       }
     });
 
     // Read-only handle for debugging and automated checks (dev builds only).
     const debug = {
+      followCamera: camera,
+      blockers: blockers,
+      player,
       get position() {
-        return { ...motion.position };
+        return { ...motion.position, y: motion.y };
       },
       get yaw() {
         return motion.yaw;
@@ -250,13 +293,14 @@ export function townSceneFactory(world: WorldConfig, hooks: TownSceneHooks = {})
         return camera.camera.radius;
       },
       scene,
+      terrain,
       setHour: (hour: number) => {
         hourOverride = hour;
         applySky();
       },
       /** Detach the camera from the avatar for overview shots. */
       overview: (alpha: number, beta: number, radius: number, target?: [number, number, number]) => {
-        freeCamera = true;
+        player.freezeCamera();
         const c = camera.camera;
         c.upperRadiusLimit = 600;
         c.upperBetaLimit = 1.55;
@@ -276,12 +320,9 @@ export function townSceneFactory(world: WorldConfig, hooks: TownSceneHooks = {})
         if (window.__town === debug) delete window.__town;
         window.clearInterval(skyTimer);
         tick.remove();
-        offAction();
-        controls.dispose();
         villagers.dispose();
         sky.dispose();
-        camera.dispose();
-        rig.dispose();
+        player.dispose();
         library.dispose();
         scene.dispose();
       },
@@ -289,6 +330,9 @@ export function townSceneFactory(world: WorldConfig, hooks: TownSceneHooks = {})
     return managed;
   };
 }
+
+/** Which palette each main building gets in the storybook look. */
+const BUILDING_VARIANTS: Record<BuildingId, number> = { library: 3, 'music-room': 7, gallery: 10, cinema: 1 };
 
 /** A one-keyframe "day cycle" for worlds that keep a fixed look. */
 function staticKeyframe(world: WorldConfig): SkyKeyframe {
@@ -406,9 +450,22 @@ function buildBuilding(
   library: AssetLibrary,
   materials: TownMaterials,
   shadows: ShadowGenerator,
+  look: StorybookLook | null = null,
 ): { sign: Mesh; model: ModelInstance | null } {
   const { width, depth, height } = building.size;
   const yaw = facingYaw(building);
+  if (look && !library.has(`building-${building.id}` as AssetKey)) {
+    const build = world.look === 'solarpunk' ? solarpunkBuilding : storybookBuilding;
+    build(scene, look, building.position[0], building.position[1], yaw, width, depth, BUILDING_VARIANTS[building.id], shadows);
+    const sign = createSign(scene, world, building.name);
+    sign.position.set(
+      building.position[0] + Math.sin(yaw) * (depth / 2 + 1.3),
+      4.0,
+      building.position[1] + Math.cos(yaw) * (depth / 2 + 1.3),
+    );
+    sign.rotation.y = yaw + Math.PI;
+    return { sign, model: null };
+  }
   const key = `building-${building.id}` as AssetKey;
   const placed = tryModel(library, shadows, key, `building-${building.id}`, {
     x: building.position[0],

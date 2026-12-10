@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { NotFoundPage } from '@/components/NotFoundPage';
 import { CenteredMessage } from '@/components/CenteredMessage';
 import { useEngineScene } from '@/engine/core/useEngineScene';
@@ -7,11 +7,22 @@ import { savePreferences } from '@/services/preferences';
 import type { WorldConfig } from '@/types/world';
 import { supportsWebGL } from '@/utils/webgl';
 import { getWorld } from '@/worlds/registry';
+import type { SceneFactory } from '@/engine/scene/types';
+import { librarySceneFactory } from '@/features/library/createLibraryScene';
+import type { PlaceHooks, PlacePrompt } from '@/features/places/types';
 import { townSceneFactory } from './createTownScene';
 import type { BuildingId } from './townLayout';
 
+/** Buildings that can be entered, and how their interiors are built. */
+const INTERIORS: Partial<Record<BuildingId, { title: string; arriving: string; factory: (w: WorldConfig, h: PlaceHooks) => SceneFactory }>> = {
+  library: { title: 'The Library', arriving: 'Stepping into the Library…', factory: librarySceneFactory },
+};
+type Interior = keyof typeof INTERIORS;
+const isInterior = (id: string | undefined | null): id is Interior => !!id && id in INTERIORS;
+
 export function WorldPage() {
-  const { worldId } = useParams();
+  const { worldId, placeId } = useParams();
+  const [search] = useSearchParams();
   const world = getWorld(worldId);
   const [webgl] = useState(supportsWebGL);
 
@@ -20,6 +31,7 @@ export function WorldPage() {
   }, [world]);
 
   if (!world) return <NotFoundPage />;
+  if (placeId && !isInterior(placeId)) return <NotFoundPage />;
   if (!webgl) {
     return (
       <CenteredMessage title="3D isn’t available here">
@@ -30,28 +42,55 @@ export function WorldPage() {
       </CenteredMessage>
     );
   }
-  // `key` remounts the viewport per world, so each world gets a fresh scene.
-  return <WorldViewport key={world.id} world={world} />;
+  const place = isInterior(placeId) ? placeId : null;
+  const from = search.get('from');
+  // `key` remounts the viewport per place, so each gets a fresh scene.
+  return (
+    <WorldViewport
+      key={`${world.id}/${place ?? 'town'}`}
+      world={world}
+      place={place}
+      from={isInterior(from) ? from : undefined}
+    />
+  );
 }
 
-function WorldViewport({ world }: { world: WorldConfig }) {
+function WorldViewport({ world, place, from }: { world: WorldConfig; place: Interior | null; from?: Interior }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const navigate = useNavigate();
   const [progress, setProgress] = useState(0);
-  const [door, setDoor] = useState<{ id: BuildingId; label: string } | null>(null);
+  const [prompt, setPrompt] = useState<PlacePrompt | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [alwaysRun, setAlwaysRun] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const interior = place ? INTERIORS[place]! : null;
 
-  const factory = useMemo(
-    () =>
-      townSceneFactory(world, {
-        onProgress: setProgress,
-        onPromptChange: setDoor,
-        // Interiors arrive in Milestone 4; acknowledge the key press for now.
-        onInteract: () => setNotice('The doors open in the next build.'),
-        onRunModeChange: setAlwaysRun,
-      }),
-    [world],
+  // Fade to black, then go: the next place loads behind its own loading screen.
+  const go = useCallback(
+    (to: string) => {
+      setLeaving(true);
+      window.setTimeout(() => navigate(to), 450);
+    },
+    [navigate],
   );
+
+  const factory = useMemo(() => {
+    const hooks: PlaceHooks = {
+      onProgress: setProgress,
+      onPromptChange: setPrompt,
+      onRunModeChange: setAlwaysRun,
+      onInteract: (id) => {
+        if (!place) {
+          if (isInterior(id)) go(`/world/${world.id}/${id}`);
+          else setNotice('These doors open in a later build.');
+          return;
+        }
+        if (id === 'exit') go(`/world/${world.id}?from=${place}`);
+        else setNotice('Reading arrives with the content update.');
+      },
+    };
+    return interior ? interior.factory(world, hooks) : townSceneFactory(world, hooks, { spawnAt: from });
+  }, [world, place, interior, from, go]);
   const { status, error } = useEngineScene(canvasRef, factory);
 
   useEffect(() => {
@@ -80,10 +119,15 @@ function WorldViewport({ world }: { world: WorldConfig }) {
           className="pointer-events-auto rounded-xl px-4 py-2.5 shadow-lg backdrop-blur"
           style={{ backgroundColor: `${world.ui.surface}d9`, color: world.ui.text }}
         >
-          <p className="font-display text-lg leading-tight">{world.name}</p>
-          <p className="text-xs opacity-70">{world.tagline}</p>
+          <p className="font-display text-lg leading-tight">{interior ? interior.title : world.name}</p>
+          <p className="text-xs opacity-70">{interior ? world.name : world.tagline}</p>
         </div>
         <nav className="pointer-events-auto flex gap-2">
+          {place && (
+            <HudLink to={`/world/${world.id}?from=${place}`} world={world}>
+              Step outside
+            </HudLink>
+          )}
           <HudLink to="/worlds" world={world}>
             Change world
           </HudLink>
@@ -95,7 +139,7 @@ function WorldViewport({ world }: { world: WorldConfig }) {
 
       {status === 'ready' && (
         <div className="pointer-events-none absolute inset-x-0 bottom-5 flex flex-col items-center gap-3 px-4">
-          {door && (
+          {prompt && (
             <p
               role="status"
               aria-live="polite"
@@ -109,7 +153,7 @@ function WorldViewport({ world }: { world: WorldConfig }) {
               >
                 E
               </kbd>{' '}
-              to enter the {door.label}
+              to {prompt.action}
               {notice && <span className="mt-1 block text-xs opacity-75">{notice}</span>}
             </p>
           )}
@@ -123,7 +167,14 @@ function WorldViewport({ world }: { world: WorldConfig }) {
         </div>
       )}
 
-      {status === 'loading' && <LoadingOverlay world={world} progress={progress} />}
+      {status === 'loading' && (
+        <LoadingOverlay world={world} progress={progress} label={interior ? interior.arriving : `Walking to ${world.name}…`} />
+      )}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 bg-black transition-opacity duration-[450ms]"
+        style={{ opacity: leaving ? 1 : 0 }}
+      />
       {status === 'error' && (
         <div className="absolute inset-0 flex items-center justify-center bg-ink/90">
           <CenteredMessage title="The town didn’t load">
@@ -150,7 +201,7 @@ function HudLink({ to, world, children }: { to: string; world: WorldConfig; chil
   );
 }
 
-function LoadingOverlay({ world, progress }: { world: WorldConfig; progress: number }) {
+function LoadingOverlay({ world, progress, label }: { world: WorldConfig; progress: number; label: string }) {
   return (
     <div
       role="status"
@@ -162,7 +213,7 @@ function LoadingOverlay({ world, progress }: { world: WorldConfig; progress: num
         className="h-10 w-10 animate-spin rounded-full border-2 border-current border-t-transparent opacity-70"
         aria-hidden
       />
-      <p className="font-display text-xl">Walking to {world.name}…</p>
+      <p className="font-display text-xl">{label}</p>
       <div
         className="h-1.5 w-48 overflow-hidden rounded-full"
         style={{ backgroundColor: `${world.ui.text}26` }}
@@ -170,7 +221,7 @@ function LoadingOverlay({ world, progress }: { world: WorldConfig; progress: num
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={Math.round(progress * 100)}
-        aria-label="Loading town"
+        aria-label="Loading"
       >
         <div
           className="h-full rounded-full transition-[width] duration-200"

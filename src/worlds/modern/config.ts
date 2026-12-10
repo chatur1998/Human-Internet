@@ -3,9 +3,9 @@ import type { WorldConfig } from '@/types/world';
 export const modernWorld: WorldConfig = {
   id: 'modern',
   name: 'Linden Quarter',
-  tagline: 'A modern walkable town',
+  tagline: 'A storybook town of cafés and carousels',
   description:
-    'Tree-lined pedestrian streets, glass fronts, cafés and bookshops around a sunny plaza. Familiar, welcoming and lively.',
+    'Pastel townhouses with striped awnings, cafés round a fountain, a carousel in the park and a Ferris wheel on the hill. Balloons drift over the rooftops; at night the streets glow with strings of lights.',
   ui: { accent: '#4f8a8b', surface: '#eef1ee', text: '#1f2a2b' },
   environment: {
     skyColor: '#cfe3f0',
@@ -30,4 +30,18 @@ export const modernWorld: WorldConfig = {
     roofShape: 'flat',
   },
   assets: [],
+  look: 'storybook',
+  enchantments: 'storybook',
+  colorGrade: { vignette: 0.9, saturation: 14, warmth: 8 },
+  dayCycle: [
+    { hour: 0, skyTop: '#101a44', skyHorizon: '#33407a', fogColor: '#27305c', fogDensity: 0.0038, lightColor: '#c3cfff', lightIntensity: 0.8, ambientColor: '#8592cc', ambientIntensity: 0.9, lampGlow: 1, stars: 1 },
+    { hour: 5, skyTop: '#16204a', skyHorizon: '#3d3a6e', fogColor: '#2b2c55', fogDensity: 0.0038, lightColor: '#c3cfff', lightIntensity: 0.8, ambientColor: '#8590c4', ambientIntensity: 0.88, lampGlow: 1, stars: 0.85 },
+    { hour: 6.3, skyTop: '#7a8fd0', skyHorizon: '#ffb59a', fogColor: '#f0c0b0', fogDensity: 0.0032, lightColor: '#ffb98a', lightIntensity: 1.0, ambientColor: '#e6c3cf', ambientIntensity: 0.6, lampGlow: 0.5, stars: 0.1 },
+    { hour: 8.5, skyTop: '#6fb2ec', skyHorizon: '#dff0fa', fogColor: '#e2eff7', fogDensity: 0.0024, lightColor: '#fff4e0', lightIntensity: 1.5, ambientColor: '#eef4fb', ambientIntensity: 0.7, lampGlow: 0, stars: 0 },
+    { hour: 13, skyTop: '#5fa8ec', skyHorizon: '#d8ecfa', fogColor: '#dcebf6', fogDensity: 0.0022, lightColor: '#fffaf0', lightIntensity: 1.65, ambientColor: '#f2f6fc', ambientIntensity: 0.72, lampGlow: 0, stars: 0 },
+    { hour: 16.5, skyTop: '#68a6e2', skyHorizon: '#f6e2c8', fogColor: '#f0e0cc', fogDensity: 0.0024, lightColor: '#ffe6bd', lightIntensity: 1.55, ambientColor: '#fdeedd', ambientIntensity: 0.66, lampGlow: 0, stars: 0 },
+    { hour: 18.3, skyTop: '#7a7fc8', skyHorizon: '#ffa982', fogColor: '#f4b49a', fogDensity: 0.003, lightColor: '#ffad70', lightIntensity: 1.35, ambientColor: '#ffd2b8', ambientIntensity: 0.62, lampGlow: 0.6, stars: 0 },
+    { hour: 19.5, skyTop: '#3a3a8a', skyHorizon: '#f08a8a', fogColor: '#8a6390', fogDensity: 0.0034, lightColor: '#ffa0a0', lightIntensity: 0.9, ambientColor: '#b8a2d8', ambientIntensity: 0.8, lampGlow: 1, stars: 0.3 },
+    { hour: 20.7, skyTop: '#141e4c', skyHorizon: '#3a4684', fogColor: '#2a3462', fogDensity: 0.0038, lightColor: '#c3cfff', lightIntensity: 0.82, ambientColor: '#8592cc', ambientIntensity: 0.9, lampGlow: 1, stars: 0.85 },
+  ],
 };

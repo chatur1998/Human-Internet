@@ -87,15 +87,123 @@ as the main appeal. Done:
 - Animal slot exists but is empty: no animals in the packs we have (see the
   fantasy assets README for a CC0 glTF animal pack).
 
+## Library interior + stairs (2026-12-09, late)
+
+- **Stairs**: the avatar now has a height. `AvatarMotion` takes a `Terrain`
+  (floor + wall queries); `MeshTerrain` answers them with rays against real
+  meshes (floor = highest surface within a 55 cm step; walls = chest/head
+  rays). Town buildings with front steps (houses, inns, workshops,
+  construction, Library, Music Room) are walked on as real geometry instead
+  of a box. 2D colliders gained optional `minY`/`maxY` (railings upstairs
+  don't block the floor below). Verified: the Music Room's steps climb to
+  its 1.9 m landing.
+- **Shared player** (`features/avatar/player.ts`): avatar + motion + camera +
+  controls, used by the town and interiors.
+- **Interiors**: route `/world/:worldId/:placeId`; E at the Library door fades
+  to black and loads the interior; E at the inside door (or "Step outside")
+  returns you to the Library door in town (`?from=library`). Other doors
+  say they open in a later build. HUD prompts are generic (`PlaceHooks`).
+- **The Library** (`features/library/`), all procedural: stone-and-timber hall
+  (22 × 30 × 11 m), flagstone floor, oak wainscot, beamed ceiling; ~45 oak
+  bookcases holding thousands of leather-bound tomes (6 leathers with raised
+  bands, gilt rules and title panels; thin instances, 6 draw calls);
+  gallery at 4.2 m with railing and a 12-step staircase; long reading tables
+  with benches, candles, open books and stacked tomes; a lectern with an
+  illuminated open tome; stone hearth with a flickering fire; three iron
+  chandeliers; leaded windows lit by the time of day (light shafts by day,
+  moonlit blue at night); banners; a woven runner; the librarian (Mage).
+  E at the lectern says reading arrives with the content update.
+
+## Whimsy pass: gothic Library, enchanted town, Linden Quarter and Meridian (2026-12-10, overnight)
+
+Brief: "rows and rows of shelves", Merlin / Castlevania / Hogwarts / LOTR,
+whimsical for the whole city; then start the next world, as whimsical as
+possible. Decisions taken unattended:
+
+- **Library v2: a gothic cathedral of books** (`createLibraryScene.ts`).
+  Nave 26 × 48 m under a pointed, ribbed vault (custom mesh) painted as an
+  enchanted night sky with gold stars. Clustered stone piers. 24 double-sided
+  free-standing stacks (5.2 m) in rows down both sides of the nave, with
+  lanterns on top, candle sconces on the ends and rolling ladders. Bookcases
+  climb every wall on three levels; two gallery tiers (first one walkable,
+  balustrades with candles), twin 14-step stairs from the entrance hall
+  (verified: walk up to y = 5, railing stops you falling into the nave).
+  Stained glass: a rose window over the north end and gothic lancets with a
+  golden-book medallion (`stainedGlass`, `windowMask`), coloured light shafts,
+  violet haze. Dais with the great tome, brass candlesticks, fireplace under
+  the north gallery, reading tables, librarian's desk by the door.
+  Static pieces are merged per material (≈370 draw calls, down from ≈800).
+- **Library magic** (`features/library/magic.ts`): 220 floating, bobbing
+  candles; 12 books flapping their covers as they wheel round the hall;
+  450 glittering dust motes; a brass orrery with orbiting planets turning
+  over the tome.
+- **Enchanted Lanternhollow** (`town/scene/whimsy.ts`, `enchantments: 'fantasy'`):
+  a crooked three-drum wizard's tower with a bent purple hat, gold star,
+  glowing windows, a rune circle and orbiting crystals (`whimsyLayout.ts`,
+  tested clear of houses and streets); pennant bunting from lamp to lamp
+  along the streets and round the square; glowing mushrooms (a fairy ring
+  with a giant toadstool by the square, a grove in the NW corner, clusters
+  under trees and along the forest edge); at night fireflies, blue
+  will-o'-wisps in the forest and paper sky-lanterns rising from the square;
+  petals drifting by day. Violet nights with a big cratered moon and faint
+  aurora ribbons; warmer, more saturated storybook grade.
+- **Linden Quarter, the modern world, in a storybook style**
+  (`town/scene/storybook.ts`, `look: 'storybook'`, `enchantments: 'storybook'`),
+  with no downloaded models: pastel townhouses generated per footprint
+  (2–4 storeys, quoins, shutters, window boxes, striped awnings, mansard roofs
+  with dormers / gables / roof gardens, chimneys; windows light up at night),
+  grander versions with columns and a roof clock for the Library, Music Room
+  and Gallery; puffy trees (green, blossom, autumn) and cypresses; cafés with
+  striped umbrellas, flower planters, a tiered fountain with bubbles; a
+  carousel in the park (horses go round and bob); a Ferris wheel with lights
+  on the hill where the fantasy castle stands; hedges instead of walls, a
+  flower arch at the gate; hot-air balloons, a flock of birds; string lights
+  along the streets. Its own pastel day cycle.
+- **Meridian, the futuristic world, as a solarpunk garden city**
+  (`town/scene/solarpunk.ts`, `look: 'solarpunk'`, `enchantments: 'solarpunk'`):
+  pearl-white stacked pods with ribbon windows and hanging-garden balconies,
+  glass domes / solar canopies / spires, neon trim that slowly shifts hue;
+  luminous trees with glowing fruit; light rails instead of walls, pylons
+  with halos, a glowing ring gate; a wind turbine; a sky spire with drifting
+  halos on the hill; a crystal hovering over a reflecting pool in the square.
+  Sky: floating islands with trees and waterfalls, koi made of light swimming
+  over the square, delivery drones on sky lanes, teal string lights and
+  fireflies. Its own day cycle (pink dawn, clear day, violet night).
+- **Library theme per world**: Linden Quarter and Meridian get the same hall
+  dressed bright: warm pale stone, honey oak, white trim, a painted sky
+  ceiling with clouds and gilded rays (`skyVault`), softer glass.
+
+## Camera and Meridian rework (2026-12-10, morning)
+
+Feedback: camera jarring, hard to see the town, stuck on the Library balcony,
+enters trees; Meridian didn't look good.
+
+- **Camera** (`engine/camera/followCamera.ts`): a thick probe (five parallel
+  rays) instead of one, nearest hits only; the camera glides in (≤ 24 m/s)
+  instead of snapping, and only jumps when it would otherwise be inside a
+  solid; waits 0.5 s of clear view before easing back out. Zoomed out, a
+  building in the way tilts the view down (crane) instead of pulling in.
+  Tree crowns are soft obstacles: the camera stops in front of the leaves.
+  Pressed close (balcony, alley), the avatar fades and the view widens a
+  little. In the Library the camera walls sit at the bookcase faces.
+  Simulated at 60 fps along a town path: largest step 0.4 m per frame (was 4.9).
+- **Meridian rebuilt**: three building families (terraced garden towers with
+  timber fins and roof gardens, grass-roofed dome homes with round windows,
+  slender towers with spiralling planted balconies), broadleaf and blossom
+  trees with a few Gardens-by-the-Bay supertrees, smooth pale paving, white
+  lamps, warm window light at night, clearer day sky, meadow hills.
+
 ## Next
 
-1. User feedback on the new town (layout, density, mood at different hours).
-2. Art polish ideas: a real lamp model, window glow at night, more square
-   furniture (benches, cart, noticeboard), ground texture variety,
-   ambient sound, villagers walking short routes.
-3. M3: modern + futuristic art on the same plan (they currently show
-   placeholder boxes on the new street plan). Each also needs a `dayCycle`.
-4. M4: interiors.
+1. User feedback on the camera and the new Meridian.
+2. Interiors for Linden Quarter and Meridian with their own layouts (they
+   reuse the cathedral hall, re-dressed).
+3. Optional: real model packs for the modern/futuristic worlds; the
+   procedural looks stay as the fallback.
+4. Content (M5) starting in the Library: the lectern/shelves open a reader with
+   public-domain books (Gutenberg / Standard Ebooks), rights-checked.
+5. Music Room and Gallery interiors on the same pattern.
+6. Atmosphere: animals (pack needed), ambient sound.
 
 ## Known issues / notes
 
@@ -110,4 +218,4 @@ as the main appeal. Done:
   camera) for debugging and screenshots. It doesn't exist in production builds.
 - 3D chunk is 1.49 MB (363 KB gzip); glTF loader is a separate lazy chunk.
   Fantasy models are 6.6 MB (villagers ~1.9 MB of that; trim clips if needed). Keep `src/engine/babylon.ts` as the only Babylon import point.
-- Nothing from the M2 session is committed yet.
+- Work since the last commit on `fantasy-town` (stairs, Library v1, this whimsy pass) is not committed yet.

@@ -12,9 +12,19 @@ export interface Vec2 {
   z: number;
 }
 
+/**
+ * Optional vertical extent. A collider only blocks a body whose height range
+ * overlaps it, so a balcony railing doesn't block the floor beneath it.
+ * Omitted = from the ground to the sky.
+ */
+interface VerticalRange {
+  minY?: number;
+  maxY?: number;
+}
+
 export type Collider2D =
-  | { kind: 'circle'; x: number; z: number; radius: number }
-  | {
+  | ({ kind: 'circle'; x: number; z: number; radius: number } & VerticalRange)
+  | ({
       kind: 'box';
       x: number;
       z: number;
@@ -22,7 +32,18 @@ export type Collider2D =
       halfDepth: number;
       /** Same yaw convention as Babylon: local +z maps to (sin(yaw), cos(yaw)). */
       yaw: number;
-    };
+    } & VerticalRange);
+
+/** Height of the walking body, for vertical-range checks. */
+const BODY_HEIGHT = 1.8;
+
+/** Does a collider apply to a body standing at height `y`? */
+export function appliesAt(c: Collider2D, y: number): boolean {
+  const lo = c.minY ?? -Infinity;
+  const hi = c.maxY ?? Infinity;
+  // A little tolerance at the feet so stepping onto a ledge isn't blocked by it.
+  return lo < y + BODY_HEIGHT && hi > y + 0.3;
+}
 
 export interface Bounds2D {
   minX: number;
@@ -101,6 +122,8 @@ export function moveCircle(
   radius: number,
   colliders: readonly Collider2D[],
   bounds?: Bounds2D,
+  /** Height of the body's feet; colliders outside its height range are ignored. */
+  y = 0,
 ): Vec2 {
   const length = Math.hypot(delta.x, delta.z);
   const steps = Math.max(1, Math.ceil(length / (radius * 0.5)));
@@ -112,6 +135,7 @@ export function moveCircle(
     for (let pass = 0; pass < 4; pass++) {
       let moved = false;
       for (const c of colliders) {
+        if ((c.minY !== undefined || c.maxY !== undefined) && !appliesAt(c, y)) continue;
         const r = reach(c) + radius;
         if (Math.abs(p.x - c.x) > r || Math.abs(p.z - c.z) > r) continue;
         const out = pushOut(p, radius, c);
