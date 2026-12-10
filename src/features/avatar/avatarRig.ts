@@ -5,6 +5,7 @@ import {
   CreateCapsule,
   CreateSphere,
   type Mesh,
+  Quaternion,
   type Scene,
   type ShadowGenerator,
   StandardMaterial,
@@ -21,8 +22,31 @@ export interface AvatarRig {
   readonly root: TransformNode;
   /** Drive animation from the current ground speed (m/s). */
   update(speed: number, dt: number): void;
+  /** Play a one-off gesture ('PickUp', 'Interact'); resolves when it ends. */
+  playOnce(name: string): Promise<void>;
+  /** Put something in the right hand (or take it away). */
+  hold(node: TransformNode | null): void;
+  /** Sit down (seated pose) or stand back up. */
+  setSitting(on: boolean): void;
   dispose(): void;
 }
+
+type Euler = [number, number, number];
+/**
+ * Local joint rotations (Euler, radians, applied in order) for the seated
+ * pose on the KayKit rig: thighs forward, shins down, arms brought round
+ * so the hands hold the lower corners of a book on the lap.
+ */
+const SIT_POSE: Record<string, Euler[]> = {
+  'upperleg.l': [[-1.45, 0, 0]],
+  'upperleg.r': [[-1.45, 0, 0]],
+  'lowerleg.l': [[1.45, 0, 0]],
+  'lowerleg.r': [[1.45, 0, 0]],
+  'upperarm.r': [[0, 0, 1.0], [0.5, 0, -0.6]],
+  'upperarm.l': [[0, 0, -1.0], [0.5, 0, 0.6]],
+  'lowerarm.r': [[0, 0, 0.6]],
+  'lowerarm.l': [[0, 0, -0.6]],
+};
 
 export const AVATAR_HEIGHT = 1.8;
 
@@ -79,6 +103,19 @@ class GlbAvatarRig implements AvatarRig {
       run: find(/run|sprint|jog/i, /back|left|right|carry|gun/i),
     };
     for (const g of groups) g.stop();
+    this.startLocomotion();
+    for (const n of model.getDescendants(false)) {
+      const short = n.name.split(':').pop()!;
+      if (n instanceof TransformNode) this.joints.set(short, n);
+    }
+  }
+
+  private readonly joints = new Map<string, TransformNode>();
+  /** A one-off gesture, blended in and out over BLEND seconds. */
+  private gesture: { group: AnimationGroup; t: number; duration: number } | null = null;
+  private sitting: Map<TransformNode, Quaternion> | null = null;
+
+  private startLocomotion() {
     for (const clip of new Set(Object.values(this.clips))) {
       if (!clip) continue;
       clip.start(true);
@@ -87,20 +124,96 @@ class GlbAvatarRig implements AvatarRig {
     if (this.clips.idle) this.clips.idle.weight = 1;
   }
 
-  update(speed: number): void {
+  playOnce(name: string): Promise<void> {
+    const g = this.groups.find((x) => x.name.split(':').pop()!.toLowerCase() === name.toLowerCase());
+    if (!g || this.sitting) return Promise.resolve();
+    return new Promise((resolve) => {
+      const speed = 1.1;
+      const duration = (g.to - g.from) / (g.targetedAnimations[0]?.animation.framePerSecond ?? 30) / speed;
+      this.gesture = { group: g, t: 0, duration };
+      g.start(false, speed);
+      g.weight = 0;
+      g.onAnimationGroupEndObservable.addOnce(() => {
+        g.stop();
+        this.gesture = null;
+        resolve();
+      });
+    });
+  }
+
+  hold(node: TransformNode | null): void {
+    const hand = this.joints.get('handslot.r') ?? this.joints.get('hand.r');
+    if (!node) return;
+    if (!hand) {
+      node.parent = this.root;
+      node.position.set(0.3, 0.9, 0.15);
+      return;
+    }
+    node.parent = hand;
+    // The rig is scaled to fit; undo that so the book keeps its real size.
+    hand.computeWorldMatrix(true);
+    const s = hand.absoluteScaling;
+    node.scaling.set(1 / s.x, 1 / s.y, 1 / s.z);
+    node.position.set(0, 0, 0);
+  }
+
+  setSitting(on: boolean): void {
+    if (on === !!this.sitting) return;
+    if (on) {
+      for (const g of this.groups) g.stop();
+      const idle = this.clips.idle;
+      if (idle) {
+        idle.start(false);
+        idle.goToFrame(idle.from);
+        idle.pause();
+      }
+      this.sitting = new Map();
+      for (const [name, steps] of Object.entries(SIT_POSE)) {
+        const n = this.joints.get(name);
+        if (!n) continue;
+        const base = (n.rotationQuaternion ?? n.rotation.toQuaternion()).clone();
+        this.sitting.set(n, base);
+        let q = base;
+        for (const [x, y, z] of steps) q = q.multiply(Quaternion.FromEulerAngles(x, y, z));
+        n.rotationQuaternion = q;
+      }
+    } else {
+      for (const [n, base] of this.sitting!) n.rotationQuaternion = base;
+      this.sitting = null;
+      for (const g of this.groups) g.stop();
+      this.startLocomotion();
+    }
+  }
+
+  update(speed: number, dt = 1 / 60): void {
+    if (this.sitting) return;
+    // During a gesture, cross-fade from walking/idle into it and back out again.
+    let keep = 1;
+    if (this.gesture) {
+      const g = this.gesture;
+      g.t += dt;
+      const BLEND = 0.18;
+      const w = Math.max(0, Math.min(1, g.t / BLEND, (g.duration - g.t) / BLEND));
+      g.group.weight = w;
+      keep = 1 - w;
+    }
+    this.applyLocomotion(speed, keep);
+  }
+
+  private applyLocomotion(speed: number, keep: number): void {
     const w = locomotionWeights(speed);
     const { idle, walk, run } = this.clips;
     // Missing clips hand their weight to the nearest one that exists.
     const walkW = walk ? w.walk + (run ? 0 : w.run) : 0;
     const runW = run ? w.run + (walk ? 0 : w.walk) : 0;
     const idleW = 1 - walkW - runW;
-    if (idle) idle.weight = idleW;
+    if (idle) idle.weight = idleW * keep;
     if (walk) {
-      walk.weight = walkW;
+      walk.weight = walkW * keep;
       walk.speedRatio = clamp(speed / LOCOMOTION.walkSpeed, 0.6, 1.4);
     }
     if (run) {
-      run.weight = runW;
+      run.weight = runW * keep;
       run.speedRatio = clamp(speed / LOCOMOTION.runSpeed, 0.7, 1.3);
     }
   }
@@ -178,7 +291,28 @@ class ProceduralAvatarRig implements AvatarRig {
     nose.position.set(0, 1.64, 0.17);
   }
 
+  private seated = false;
+  playOnce(): Promise<void> {
+    return new Promise((resolve) => window.setTimeout(resolve, 500));
+  }
+
+  hold(node: TransformNode | null): void {
+    if (!node) return;
+    const arm = this.limbs[3]?.node ?? this.body;
+    node.parent = arm;
+    node.position.set(0.05, -0.6, 0.12);
+  }
+
+  setSitting(on: boolean): void {
+    this.seated = on;
+    const [legL, legR, armL, armR] = this.limbs;
+    for (const leg of [legL, legR]) if (leg) leg.node.rotation.x = on ? -Math.PI / 2 : 0;
+    for (const arm of [armL, armR]) if (arm) arm.node.rotation.x = on ? -0.9 : 0;
+    this.body.position.y = 0;
+  }
+
   update(speed: number, dt: number): void {
+    if (this.seated) return;
     const w = locomotionWeights(speed);
     const moving = 1 - w.idle;
     // Steps per second grow with speed; running strides are longer and faster.

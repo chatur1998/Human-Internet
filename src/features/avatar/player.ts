@@ -49,10 +49,26 @@ export function createPlayer(
   });
 
   let frozen = false;
+  /** While set, the avatar is placed here (seated, browsing) and keys don't move it. */
+  let pinned: { x: number; y: number; z: number; yaw: number } | null = null;
   // When the camera is pressed right up behind you (a wall, a balcony), the
-  // avatar fades so you can still see the room.
-  const avatarMeshes = rig.root.getChildMeshes(false);
-  let faded = 1;
+  // avatar steps out of view so you can still see the room. Hidden outright,
+  // never half-transparent: see-through skinned models sort badly (the face
+  // shows through the helmet). A little hysteresis stops it flickering.
+  let hiddenByCamera = false;
+  let forcedHidden = false;
+  /** Seen from your own eyes: head, torso and cape hidden; arms and lap still there. */
+  let firstPerson = false;
+  let applied = '';
+  const HEAD = /head|helmet|visor|cape|hood|nose|body|torso|satchel|belt/i;
+  const applyVisibility = () => {
+    const state = firstPerson ? 'first' : !hiddenByCamera && !forcedHidden ? 'shown' : 'hidden';
+    if (state === applied) return;
+    applied = state;
+    for (const m of rig.root.getChildMeshes(false)) {
+      m.isVisible = state === 'shown' || (state === 'first' && !HEAD.test(m.name));
+    }
+  };
 
   return {
     motion,
@@ -63,17 +79,49 @@ export function createPlayer(
     freezeCamera() {
       frozen = true;
     },
-    update(dt: number, blockers: readonly AbstractMesh[]) {
-      motion.update(dt, controls.intent, camera.alpha);
-      rig.root.position.set(motion.position.x, motion.y, motion.position.z);
-      rig.root.rotation.y = motion.yaw;
-      rig.update(motion.speed, dt);
-      if (!frozen) camera.update(rig.root.position, dt, blockers);
-      const want = 1 - 0.8 * camera.closeness;
-      if (Math.abs(want - faded) > 0.01) {
-        faded = want;
-        for (const m of avatarMeshes) m.visibility = faded;
+    /** Hold the avatar at a spot (a seat, in front of a shelf) or let it walk again. */
+    pin(spot: { x: number; y: number; z: number; yaw: number } | null) {
+      pinned = spot;
+      if (spot) {
+        motion.position.x = spot.x;
+        motion.position.z = spot.z;
+        motion.yaw = spot.yaw;
       }
+    },
+    /** Hide the avatar regardless of the camera (e.g. while reading, first person). */
+    setHidden(hidden: boolean) {
+      forcedHidden = hidden;
+      applyVisibility();
+    },
+    /** Look through the avatar's eyes: hide only the head (and cape), keep the body in view. */
+    setFirstPerson(on: boolean) {
+      firstPerson = on;
+      applyVisibility();
+    },
+    /** Re-apply visibility to everything under the avatar (after attaching something to it). */
+    refreshVisibility() {
+      applied = '';
+      applyVisibility();
+    },
+    get isPinned() {
+      return pinned !== null;
+    },
+    update(dt: number, blockers: readonly AbstractMesh[]) {
+      if (pinned) {
+        rig.root.position.set(pinned.x, pinned.y, pinned.z);
+        rig.root.rotation.y = pinned.yaw;
+        rig.update(0, dt);
+      } else {
+        motion.update(dt, controls.intent, camera.alpha);
+        rig.root.position.set(motion.position.x, motion.y, motion.position.z);
+        rig.root.rotation.y = motion.yaw;
+        rig.update(motion.speed, dt);
+      }
+      if (!frozen) camera.update(rig.root.position, dt, blockers);
+      const r = camera.camera.radius;
+      if (!hiddenByCamera && r < 1.25) hiddenByCamera = true;
+      else if (hiddenByCamera && r > 1.6) hiddenByCamera = false;
+      applyVisibility();
     },
     dispose() {
       offAction();

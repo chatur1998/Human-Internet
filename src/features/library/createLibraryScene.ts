@@ -34,6 +34,9 @@ import type { PlaceHooks } from '@/features/places/types';
 import type { WorldConfig } from '@/types/world';
 import { createRandom } from '@/utils/random';
 import { type Magic, dustMotes, floatingCandles, flyingBooks, orrery } from './magic';
+import { loadCatalogue } from '@/features/reading/catalogue';
+import { type ReadingController, buildReadingCorner } from '@/features/reading/readingCorner';
+import type { PlacePrompt } from '@/features/places/types';
 import {
   LEATHERS,
   banner,
@@ -361,6 +364,12 @@ export function librarySceneFactory(world: WorldConfig, hooks: PlaceHooks = {}):
       p.freezeWorldMatrix();
       casters.push(p);
       solid({ kind: 'circle', x, z, radius: 0.6 });
+      // The camera treats the columns as solid too.
+      const pb = CreateCylinder('lib-pier-block', { diameter: 1.3, height: SPRING, tessellation: 8 }, scene);
+      pb.position.set(x, SPRING / 2, z);
+      pb.isVisible = false;
+      pb.isPickable = false;
+      blockers.push(pb);
     }
 
     // ---- Stairs: twin flights from the entrance hall up to the first gallery.
@@ -467,9 +476,14 @@ export function librarySceneFactory(world: WorldConfig, hooks: PlaceHooks = {}):
         keep(box('lib-bench', 0.4, 0.45, 5.0, x + sideOff * 1.05, 0.225, -18.6, darkOak), { cast: true });
         solid({ kind: 'box', x: x + sideOff * 1.05, z: -18.6, halfWidth: 0.22, halfDepth: 2.5, yaw: 0, maxY: 0.5 });
       }
-      for (const z of [-20.4, -18.2, -16.6]) {
+      // Tomes and candles at the ends; the middle of each table (z ≈ -17.4)
+      // stays clear for a reader's open book.
+      for (const [z, cz] of [
+        [-20.6, -20.0],
+        [-16.1, -16.6],
+      ] as const) {
         stackOfTomes(books, x + (random() - 0.5) * 0.4, 0.86, z, random);
-        candle(x + 0.38, 0.86, z + 0.6);
+        candle(x + 0.38, 0.86, cz);
       }
       openBook(scene, pageMat, darkOak, x - 0.1, 0.87, -19.3, x < 0 ? 0.3 : -0.25, 0.55);
     }
@@ -505,7 +519,6 @@ export function librarySceneFactory(world: WorldConfig, hooks: PlaceHooks = {}):
     keep(lectern, { cast: true });
     solid({ kind: 'box', x: 0, z: DAIS.z, halfWidth: 0.5, halfDepth: 0.45, yaw: 0, maxY: 2.2 });
     const tome = openBook(scene, pageMat, darkOak, 0, 1.83, DAIS.z - 0.15, 0, 1.0, -0.55);
-    void tome;
     for (const x of [-1.1, 1.1]) {
       const stand = CreateCylinder('lib-candlestand', { diameterTop: 0.08, diameterBottom: 0.32, height: 1.6, tessellation: 10 }, scene);
       stand.position.set(x, 0.5 + 0.8, DAIS.z - 0.2);
@@ -583,7 +596,13 @@ export function librarySceneFactory(world: WorldConfig, hooks: PlaceHooks = {}):
 
     // Merge the hundreds of small static pieces (balusters, steps of trim,
     // candles) into one mesh per material: far fewer draw calls.
-    const walkSet = new Set<AbstractMesh>([...walkable, ...blockers]);
+    // Things that stand between you and the fire: they hide its glow, so they
+    // stay separate meshes and join the glow pass as dark occluders.
+    const OCCLUDE = /^(lib-dais|lib-lectern|lib-candlestand|fireplace)/;
+    const occluders = statics.filter((m) => OCCLUDE.test(m.name));
+    for (const m of occluders) glow.addIncludedOnlyMesh(m);
+    for (const m of tome.getChildMeshes(false)) glow.addIncludedOnlyMesh(m as Mesh);
+    const walkSet = new Set<AbstractMesh>([...walkable, ...blockers, ...occluders]);
     const casterSet = new Set<AbstractMesh>(casters);
     const groups = new Map<StandardMaterial, Mesh[]>();
     for (const m of statics) {
@@ -620,6 +639,44 @@ export function librarySceneFactory(world: WorldConfig, hooks: PlaceHooks = {}):
       orrery(scene, glow, new Vector3(0, 4.9, DAIS.z)),
     ];
 
+    // ---- The reading corner: the Classics stand, armchairs by the fire, seats at the tables.
+    const velvet = material(scene, 'lib-velvet', null, { tint: theme.vault === 'sky' ? '#2f6f6a' : '#6a1f2a', specular: 0.05 });
+    const corner = await loadCatalogue()
+      .then((catalogue) =>
+        buildReadingCorner(
+          scene,
+          glow,
+          shadows,
+          { oak: darkOak, trim: beamOak, brass, flame: flameMat, velvet },
+          {
+            stand: { x: 0, z: -13.6 },
+            armchairs: [
+              { x: -3.6, z: 21.3, yaw: Math.atan2(3.6, 2.0) },
+              { x: 3.6, z: 21.3, yaw: Math.atan2(-3.6, 2.0) },
+            ],
+            benches: [
+              { x: 4.35, z: -17.4, yaw: Math.PI / 2 },
+              { x: 6.45, z: -17.4, yaw: -Math.PI / 2 },
+              { x: -4.35, z: -17.4, yaw: -Math.PI / 2 },
+              { x: -6.45, z: -17.4, yaw: Math.PI / 2 },
+            ],
+            benchHeight: 0.45,
+            tableHeight: 0.86,
+          },
+          catalogue,
+        ),
+      )
+      .catch((err: unknown) => {
+        console.warn('[library] the Classics could not be shelved', err);
+        return null;
+      });
+    if (corner) {
+      colliders.push(...corner.colliders);
+      blockers.push(...corner.blockers);
+    }
+    let reading: ReadingController | null = null;
+    let prompt: PlacePrompt | null = null;
+
     // ---- You, and what you can do here
     const spots = [
       { id: 'exit', label: 'step back outside', x: 0, z: -22.6, radius: 2.0, exitRadius: 2.6 },
@@ -635,10 +692,18 @@ export function librarySceneFactory(world: WorldConfig, hooks: PlaceHooks = {}):
       terrain,
       camera: { distance: 6, maxDistance: 11, minOcclusionDistance: 1.0, beta: 1.28 },
       onAction: (action) => {
-        if (action === 'interact' && active) hooks.onInteract?.(active.id);
+        if (action === 'interact') {
+          if (reading?.busy) reading.interact('');
+          else if (prompt?.id.startsWith('rc-')) reading?.interact(prompt.id);
+          else if (prompt) hooks.onInteract?.(prompt.id);
+        }
         if (action === 'toggle-run') hooks.onRunModeChange?.(player.controls.alwaysRun);
       },
     });
+    reading = corner?.attach(player, hooks) ?? null;
+    // The avatar takes part in the glow pass as a dark occluder, so the fire
+    // and candles glow behind you, not through you.
+    for (const m of player.rig.root.getChildMeshes(false)) glow.addIncludedOnlyMesh(m as Mesh);
     player.camera.camera.maxZ = 200;
     for (const mat of scene.materials) {
       if ('maxSimultaneousLights' in mat) (mat as StandardMaterial).maxSimultaneousLights = 8;
@@ -658,10 +723,12 @@ export function librarySceneFactory(world: WorldConfig, hooks: PlaceHooks = {}):
         const base = i === 0 ? 1.7 : i === 1 ? 1.1 : 0.75;
         l.intensity = base * (1 + Math.sin(time * (i === 0 ? 7 : 3) + i) * (i === 0 ? 0.12 : 0.05));
       });
-      const spot = activeTrigger(player.motion.position, spots, active);
-      if (spot !== active) {
-        active = spot;
-        hooks.onPromptChange?.(spot ? { id: spot.id, action: spot.label } : null);
+      reading?.update(dt);
+      active = reading?.busy ? null : activeTrigger(player.motion.position, spots, active);
+      const next = reading?.prompt(player.motion.position) ?? (active ? { id: active.id, action: active.label } : null);
+      if (next?.id !== prompt?.id || next?.action !== prompt?.action) {
+        prompt = next;
+        hooks.onPromptChange?.(next);
       }
     });
 
@@ -676,7 +743,10 @@ export function librarySceneFactory(world: WorldConfig, hooks: PlaceHooks = {}):
         return player.motion.yaw;
       },
       get activeDoor() {
-        return active?.id ?? null;
+        return prompt?.id ?? null;
+      },
+      get reading() {
+        return reading;
       },
       get cameraRadius() {
         return player.camera.camera.radius;
@@ -716,6 +786,7 @@ export function librarySceneFactory(world: WorldConfig, hooks: PlaceHooks = {}):
       dispose: () => {
         if (window.__town === debug) delete window.__town;
         tick.remove();
+        reading?.dispose();
         player.dispose();
         library.dispose();
         scene.dispose();

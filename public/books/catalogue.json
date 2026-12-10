@@ -1,0 +1,130 @@
+[
+ {
+  "id": "grimm",
+  "title": "Grimms' Fairy Tales",
+  "author": "Jacob & Wilhelm Grimm",
+  "translator": "Edgar Taylor and Marian Edwardes",
+  "year": 1812,
+  "blurb": "Golden birds, dancing princesses and clever tailors: the household tales the brothers gathered from the German countryside.",
+  "cover": {
+   "leather": "#6b1f24",
+   "emblem": "crown"
+  },
+  "verse": false,
+  "licence": "Public domain",
+  "chapters": 65,
+  "words": 100599
+ },
+ {
+  "id": "andersen",
+  "title": "Andersen's Fairy Tales",
+  "author": "Hans Christian Andersen",
+  "translator": "H. P. Paull and others",
+  "year": 1835,
+  "blurb": "The Snow Queen, the Emperor’s new clothes and the real princess: tales of frost, vanity and quiet wonder.",
+  "cover": {
+   "leather": "#1f3a5c",
+   "emblem": "snowflake"
+  },
+  "verse": false,
+  "licence": "Public domain",
+  "chapters": 19,
+  "words": 55301
+ },
+ {
+  "id": "morte",
+  "title": "Le Morte d'Arthur",
+  "author": "Sir Thomas Malory",
+  "translator": null,
+  "year": 1485,
+  "blurb": "Merlin, the sword in the stone and the knights of the Round Table, as Caxton printed them (Books I–IX).",
+  "cover": {
+   "leather": "#2f4a2a",
+   "emblem": "sword"
+  },
+  "verse": false,
+  "licence": "Public domain",
+  "chapters": 9,
+  "words": 160760
+ },
+ {
+  "id": "beowulf",
+  "title": "Beowulf",
+  "author": "Anonymous",
+  "translator": "Francis B. Gummere",
+  "year": 1910,
+  "blurb": "The hero who tore the arm from Grendel and fought the dragon: the oldest epic in English, in alliterative verse.",
+  "cover": {
+   "leather": "#4a3a22",
+   "emblem": "dragon"
+  },
+  "verse": true,
+  "licence": "Public domain",
+  "chapters": 42,
+  "words": 25824
+ },
+ {
+  "id": "arabian-nights",
+  "title": "The Arabian Nights",
+  "author": "Andrew Lang (ed.)",
+  "translator": null,
+  "year": 1898,
+  "blurb": "Scheherazade’s thousand stories: Aladdin’s lamp, the voyages of Sindbad, the enchanted horse.",
+  "cover": {
+   "leather": "#5a2a5e",
+   "emblem": "lamp"
+  },
+  "verse": false,
+  "licence": "Public domain",
+  "chapters": 28,
+  "words": 111126
+ },
+ {
+  "id": "wood-beyond",
+  "title": "The Wood Beyond the World",
+  "author": "William Morris",
+  "translator": null,
+  "year": 1894,
+  "blurb": "Golden Walter sails beyond the edge of the map to a wood ruled by an enchantress: the first great quest fantasy.",
+  "cover": {
+   "leather": "#1f4a44",
+   "emblem": "tree"
+  },
+  "verse": false,
+  "licence": "Public domain",
+  "chapters": 36,
+  "words": 49593
+ },
+ {
+  "id": "princess-goblin",
+  "title": "The Princess and the Goblin",
+  "author": "George MacDonald",
+  "translator": null,
+  "year": 1872,
+  "blurb": "Princess Irene, the miner’s boy Curdie, and the goblins tunnelling under the mountain. A book Tolkien loved.",
+  "cover": {
+   "leather": "#7a4a1e",
+   "emblem": "mountain"
+  },
+  "verse": false,
+  "licence": "Public domain",
+  "chapters": 32,
+  "words": 50628
+ },
+ {
+  "id": "alice",
+  "title": "Alice's Adventures in Wonderland",
+  "author": "Lewis Carroll",
+  "translator": null,
+  "year": 1865,
+  "blurb": "Down the rabbit-hole to the Mad Tea-Party and the Queen’s croquet-ground.",
+  "cover": {
+   "leather": "#2a3f7a",
+   "emblem": "key"
+  },
+  "verse": false,
+  "licence": "Public domain",
+  "chapters": 12,
+  "words": 26317
+ }
+]

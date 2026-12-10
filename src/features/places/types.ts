@@ -18,4 +18,48 @@ export interface PlaceHooks {
   onInteract?: (id: string) => void;
   /** Always-run was toggled with R. */
   onRunModeChange?: (alwaysRun: boolean) => void;
+  /** Browsing a shelf, carrying a book or reading; null for plain walking. */
+  onModeChange?: (mode: PlaceMode | null) => void;
 }
+
+/** A book as the HUD shows it. */
+export interface PlaceBook {
+  id: string;
+  title: string;
+  author: string;
+  translator: string | null;
+  year: number;
+  blurb: string;
+}
+
+/**
+ * Modes where the place takes over the HUD: looking along a shelf, walking
+ * about with a book, or reading one.
+ */
+export type PlaceMode =
+  | {
+      kind: 'browse';
+      book: PlaceBook;
+      /** Where you left off in this book, if anywhere. */
+      bookmark: string | null;
+      index: number;
+      count: number;
+      prev(): void;
+      next(): void;
+      take(): void;
+      leave(): void;
+    }
+  | { kind: 'carrying'; book: PlaceBook }
+  | {
+      kind: 'reading';
+      book: PlaceBook;
+      /** Null while the book is still being fetched and opened. */
+      page: { chapter: number; chapterTitle: string; spread: number; spreads: number } | null;
+      chapters: string[];
+      /** Shown briefly when a book reopens at a bookmark, e.g. "You left off here, in Chapter Three". */
+      resume: string | null;
+      prev(): void;
+      next(): void;
+      goToChapter(i: number): void;
+      close(): void;
+    };

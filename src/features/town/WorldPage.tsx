@@ -9,7 +9,8 @@ import { supportsWebGL } from '@/utils/webgl';
 import { getWorld } from '@/worlds/registry';
 import type { SceneFactory } from '@/engine/scene/types';
 import { librarySceneFactory } from '@/features/library/createLibraryScene';
-import type { PlaceHooks, PlacePrompt } from '@/features/places/types';
+import type { PlaceHooks, PlaceMode, PlacePrompt } from '@/features/places/types';
+import { ReadingHud } from '@/features/reading/ReadingHud';
 import { townSceneFactory } from './createTownScene';
 import type { BuildingId } from './townLayout';
 
@@ -60,10 +61,32 @@ function WorldViewport({ world, place, from }: { world: WorldConfig; place: Inte
   const navigate = useNavigate();
   const [progress, setProgress] = useState(0);
   const [prompt, setPrompt] = useState<PlacePrompt | null>(null);
+  const [mode, setMode] = useState<PlaceMode | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [alwaysRun, setAlwaysRun] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const interior = place ? INTERIORS[place]! : null;
+  // While reading, the HUD steps aside: it fades a moment after the book
+  // opens and stays out of the way while you read and turn pages. Esc brings
+  // it back (and hides it again); closing the book restores it.
+  const reading = mode?.kind === 'reading';
+  const [awake, setAwake] = useState(true);
+  useEffect(() => {
+    if (!reading) return;
+    const timer = window.setTimeout(() => setAwake(false), 2200);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== 'Escape') return;
+      window.clearTimeout(timer);
+      setAwake((v) => !v);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('keydown', onKey);
+      setAwake(true);
+    };
+  }, [reading]);
+  const immersed = reading && !awake;
 
   // Fade to black, then go: the next place loads behind its own loading screen.
   const go = useCallback(
@@ -79,6 +102,7 @@ function WorldViewport({ world, place, from }: { world: WorldConfig; place: Inte
       onProgress: setProgress,
       onPromptChange: setPrompt,
       onRunModeChange: setAlwaysRun,
+      onModeChange: setMode,
       onInteract: (id) => {
         if (!place) {
           if (isInterior(id)) go(`/world/${world.id}/${id}`);
@@ -86,7 +110,7 @@ function WorldViewport({ world, place, from }: { world: WorldConfig; place: Inte
           return;
         }
         if (id === 'exit') go(`/world/${world.id}?from=${place}`);
-        else setNotice('Reading arrives with the content update.');
+        else if (id === 'lectern') setNotice('The great tome is written in a tongue no one has read for a thousand years. The Classics stand by the door holds books you can read.');
       },
     };
     return interior ? interior.factory(world, hooks) : townSceneFactory(world, hooks, { spawnAt: from });
@@ -95,7 +119,7 @@ function WorldViewport({ world, place, from }: { world: WorldConfig; place: Inte
 
   useEffect(() => {
     if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(null), 2600);
+    const timer = window.setTimeout(() => setNotice(null), 5200);
     return () => window.clearTimeout(timer);
   }, [notice]);
 
@@ -114,7 +138,10 @@ function WorldViewport({ world, place, from }: { world: WorldConfig; place: Inte
       />
 
       {/* HUD */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between p-4 sm:p-6">
+      <div
+        className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between p-4 sm:p-6"
+        style={{ opacity: immersed ? 0 : 1, transition: 'opacity 600ms ease', visibility: immersed ? 'hidden' : undefined }}
+      >
         <div
           className="pointer-events-auto rounded-xl px-4 py-2.5 shadow-lg backdrop-blur"
           style={{ backgroundColor: `${world.ui.surface}d9`, color: world.ui.text }}
@@ -137,7 +164,17 @@ function WorldViewport({ world, place, from }: { world: WorldConfig; place: Inte
         </nav>
       </div>
 
-      {status === 'ready' && (
+      {status === 'ready' && mode && <ReadingHud key={mode.kind} mode={mode} world={world} faded={immersed} />}
+      {status === 'ready' && notice && !prompt && (
+        <p
+          role="status"
+          className="pointer-events-none absolute inset-x-0 bottom-24 mx-auto w-fit max-w-lg rounded-xl px-5 py-3 text-center text-sm shadow-xl backdrop-blur"
+          style={{ backgroundColor: `${world.ui.surface}e6`, color: world.ui.text }}
+        >
+          {notice}
+        </p>
+      )}
+      {status === 'ready' && (mode?.kind !== 'browse' && mode?.kind !== 'reading') && (
         <div className="pointer-events-none absolute inset-x-0 bottom-5 flex flex-col items-center gap-3 px-4">
           {prompt && (
             <p

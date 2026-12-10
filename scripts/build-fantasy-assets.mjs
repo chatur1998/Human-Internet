@@ -50,7 +50,7 @@ const character = (name) => `${ADV}/Characters/gltf/${name}.glb`;
  */
 const MODELS = [
   // Player + villagers
-  { key: 'avatar', file: 'avatar', src: character('Knight'), source: `${KAYKIT_ADV} – Knight`, clips: [['Idle_A', 'Idle'], ['Walking_A', 'Walk'], ['Running_A', 'Run']] },
+  { key: 'avatar', file: 'avatar', src: character('Knight'), source: `${KAYKIT_ADV} – Knight`, clips: [['Idle_A', 'Idle'], ['Walking_A', 'Walk'], ['Running_A', 'Run'], ['PickUp', 'PickUp'], ['Interact', 'Interact']] },
   ...['Mage', 'Barbarian', 'Ranger', 'Rogue_Hooded'].map((n) => ({
     key: 'villager', file: `villager-${n.toLowerCase()}`, src: character(n), source: `${KAYKIT_ADV} – ${n}`,
     clips: [['Idle_A', 'Idle'], ['Idle_B', 'Idle2'], ['Walking_A', 'Walk'], ['Interact', 'Interact']],
@@ -147,12 +147,16 @@ if (!existsSync(SRC)) {
   process.exit(1);
 }
 mkdirSync(OUT, { recursive: true });
+// `--only avatar,fern` rebuilds just those files and leaves the rest (and the manifest) alone.
+const onlyArg = process.argv.indexOf('--only');
+const only = onlyArg > 0 ? new Set(process.argv[onlyArg + 1].split(',')) : null;
 // Replace previous builds, but keep the hand-written README.
-for (const f of readdirSync(OUT)) if (f.endsWith('.glb')) rmSync(join(OUT, f));
+if (!only) for (const f of readdirSync(OUT)) if (f.endsWith('.glb')) rmSync(join(OUT, f));
 
 const manifest = [];
 let total = 0;
 for (const m of MODELS) {
+  if (only && !only.has(m.file)) continue;
   if (!existsSync(m.src)) {
     console.warn(`skip ${m.file}: ${m.src} not found`);
     continue;
@@ -193,6 +197,7 @@ for (const m of MODELS) {
 }
 console.log(`\n${manifest.length} models, ${(total / 1024 / 1024).toFixed(2)} MB`);
 
+if (only) process.exit(0);
 const lines = manifest.map(
   (e) => `  { key: '${e.key}', url: '${e.url}', licence: 'CC0-1.0', source: '${e.source}' },`,
 );

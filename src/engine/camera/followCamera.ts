@@ -71,7 +71,7 @@ export class FollowCamera {
   }
 
   /** Where the camera is easing to (bird's-eye toggle), if anywhere. */
-  private goal: { radius: number; beta: number } | null = null;
+  private goal: { radius: number; beta: number; alpha?: number } | null = null;
   /** The view to return to when leaving bird's-eye view. */
   private saved: { radius: number; beta: number } | null = null;
 
@@ -112,9 +112,52 @@ export class FollowCamera {
     return clamp((2.4 - this.camera.radius) / 1.4, 0, 1);
   }
 
+  /** A fixed shot the camera glides to and holds (reading, browsing a shelf). */
+  private shot: { target: Vector3; alpha: number; beta: number; radius: number } | null = null;
+  private saveLimits: { lower: number; upper: number; lowerBeta: number; upperBeta: number; minZ: number; radius: number; beta: number } | null = null;
+
+  /** Glide to a set view and stay there (you can still look around a little). Pass null to return to following. */
+  setShot(shot: { target: Vector3; alpha: number; beta: number; radius: number } | null, returnAlpha?: number): void {
+    const c = this.camera;
+    if (shot && !this.saveLimits) {
+      this.saveLimits = { lower: c.lowerRadiusLimit ?? 0, upper: c.upperRadiusLimit ?? 100, lowerBeta: c.lowerBetaLimit ?? 0, upperBeta: c.upperBetaLimit ?? Math.PI, minZ: c.minZ, radius: this.preferredRadius, beta: c.beta };
+      c.lowerRadiusLimit = Math.min(0.2, shot.radius * 0.5);
+      c.upperRadiusLimit = Math.max(shot.radius * 2.2, 2);
+      c.minZ = 0.02;
+    }
+    if (!shot && this.saveLimits) {
+      c.lowerRadiusLimit = this.saveLimits.lower;
+      c.upperRadiusLimit = this.saveLimits.upper;
+      c.minZ = this.saveLimits.minZ;
+      // Ease back out to the view you had before the shot.
+      this.lastSetRadius = c.radius;
+      this.preferredRadius = c.radius;
+      this.clearFor = 1;
+      this.goal = { radius: this.saveLimits.radius, beta: this.saveLimits.beta, alpha: returnAlpha === undefined ? undefined : nearestAngle(c.alpha, returnAlpha) };
+      this.saveLimits = null;
+    }
+    this.shot = shot ? { ...shot, target: shot.target.clone(), alpha: nearestAngle(c.alpha, shot.alpha) } : null;
+    this.shotT = 0;
+  }
+  private shotT = 0;
+
   update(focus: Vector3, dt: number, blockers: readonly AbstractMesh[]): void {
     const o = this.options;
     const c = this.camera;
+    if (this.shot) {
+      // Glide in over about a second, then leave the view to the player's small adjustments.
+      this.shotT += dt;
+      if (this.shotT < 1.4) {
+        const k = 3.2;
+        c.target.set(approach(c.target.x, this.shot.target.x, k, dt), approach(c.target.y, this.shot.target.y, k, dt), approach(c.target.z, this.shot.target.z, k, dt));
+        c.alpha = approach(c.alpha, this.shot.alpha, k, dt);
+        c.beta = approach(c.beta, this.shot.beta, k, dt);
+        c.radius = approach(c.radius, this.shot.radius, k, dt);
+      }
+      c.fov = approach(c.fov, 0.8, 3, dt);
+      this.lastSetRadius = c.radius;
+      return;
+    }
 
     // Fold in any zoom the player did since our last frame.
     this.preferredRadius = clamp(this.preferredRadius + (c.radius - this.lastSetRadius), o.minDistance, o.maxDistance);
@@ -125,7 +168,8 @@ export class FollowCamera {
     if (this.goal) {
       this.preferredRadius = approach(this.preferredRadius, this.goal.radius, 3.5, dt);
       c.beta = approach(c.beta, this.goal.beta, 3.5, dt);
-      if (Math.abs(this.preferredRadius - this.goal.radius) < 0.3 && Math.abs(c.beta - this.goal.beta) < 0.01) this.goal = null;
+      if (this.goal.alpha !== undefined) c.alpha = approach(c.alpha, this.goal.alpha, 3.5, dt);
+      if (Math.abs(this.preferredRadius - this.goal.radius) < 0.3 && Math.abs(c.beta - this.goal.beta) < 0.01 && (this.goal.alpha === undefined || Math.abs(c.alpha - this.goal.alpha) < 0.01)) this.goal = null;
     }
 
     // Ease the look-at point after the avatar (slightly faster vertically).
@@ -223,6 +267,14 @@ export class FollowCamera {
     this.camera.detachControl();
     this.camera.dispose();
   }
+}
+
+/** The angle equivalent to `to` closest to `from` (so the camera turns the short way round). */
+function nearestAngle(from: number, to: number): number {
+  let a = to;
+  while (a - from > Math.PI) a -= Math.PI * 2;
+  while (a - from < -Math.PI) a += Math.PI * 2;
+  return a;
 }
 
 /** Is a world point inside the mesh's own (oriented) bounding box? Exact for the box blockers. */

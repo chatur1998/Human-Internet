@@ -62,3 +62,4 @@ import '@babylonjs/core/Meshes/thinInstanceMesh';
 import '@babylonjs/core/Culling/ray';
 // Animation groups from GLB characters.
 import '@babylonjs/core/Animations/animatable';
+export { PointerEventTypes } from '@babylonjs/core/Events/pointerEvents';

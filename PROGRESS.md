@@ -193,9 +193,91 @@ enters trees; Meridian didn't look good.
   trees with a few Gardens-by-the-Bay supertrees, smooth pale paving, white
   lamps, warm window light at night, clearer day sky, meadow hills.
 
+## Reading in the Library (2026-12-10)
+
+Brief: no popup reader. Pick a book off a shelf, carry it to a seat, sit, and
+open it; make it beautiful. Five to ten classics, mostly fantasy. (LOTR and
+Game of Thrones are under copyright, so the shelf holds public-domain
+fantasy classics instead.)
+
+- **The Classics** (`public/books/`, built by `scripts/build-books.mjs` from
+  public-domain texts; provenance in `docs/CONTENT_SOURCES.md`): Grimm,
+  Andersen, Le Morte d'Arthur (Books I–IX), Beowulf (Gummere, verse kept),
+  The Arabian Nights (Lang), The Wood Beyond the World, The Princess and the
+  Goblin, Alice. About 550,000 words; each book loads only when taken down.
+- **The flow** (`features/reading/readingCorner.ts`): a slanted oak display
+  stand by the entrance with a gilt "The Classics" plaque and candles. E to
+  look along it (← → choose; the book slides forward into the light; a card
+  shows title, author, year and a line about it), E to take it down: your
+  knight reaches for it (new PickUp clip) and carries it. Armchairs flank the
+  fire; four seats at the reading tables. E to sit: the knight sits (posed
+  joints), the camera glides over the shoulder, the book opens. E or Esc
+  closes it and you stand; take it back to the stand to swap.
+- **The book** (`openBook.ts`, `pageArt.ts`, `paginate.ts`): a real 3D book.
+  The leather cover swings open; pages curve up from the spine; page blocks
+  thin and thicken with your progress; pages turn with a curling leaf.
+  Typeset in EB Garamond with IM Fell titles: justified text, red drop
+  capitals, chapter title pages with flourishes and the book's emblem,
+  running heads, folios, aged parchment with a gutter shadow. ← → / click a
+  page / Space to turn, C for contents. Your place is remembered per book.
+- Also: the camera gained "shots" (glide to a set view and back), the
+  player can be pinned to a seat, the avatar rig can sit, gesture and hold
+  things; `npm run assets:build:fantasy -- --only avatar` rebuilds one model.
+
+Fixes after first play (same day):
+- Taking a book used the pack's PickUp clip, which crouches to the floor and
+  folds the helmet into the body: now the Interact reach, cross-faded in and
+  out of walking/idle (no snap).
+- The avatar no longer fades to half-transparent when the camera is close
+  (skinned see-through models sort badly: face showing through the helmet);
+  it hides cleanly below 1.25 m and reappears past 1.6 m.
+- Standing up steps you into open floor, facing the fire (or away from the
+  table), and the camera swings round behind you; library columns now block
+  the camera like walls do.
+
+Second round of fixes:
+- Reading in an armchair shows you, from your own eyes: head, torso and cape
+  hidden, arms brought round so the gauntlets hold the book's lower corners.
+- Closing the book: the front half used to swing about the spine and end
+  up under the book (cover flashed, then the first page showed again). The
+  hinge now rises as it swings (pages' thickness plus their curve), so the
+  cover shuts on top; the shut book rests a moment before going back to hand.
+- Reading tables: the middle of each table is kept clear (no candle through
+  the open book).
+- Glow: the avatar (and the armchairs, the Classics stand) now take part in
+  the glow pass as dark occluders, so the fire and lamps glow behind you
+  instead of through you (Library and town).
+
+Third round:
+- The dais, lectern, great tome, candlesticks and fireplace stonework also
+  occlude the glow (the fire no longer shows through them).
+- Bookmarks: kept per book in this browser's storage (saved on every page
+  turn and on closing; survives reloads). The shelf card shows "Your
+  bookmark: <chapter>, page n of m"; the book opens there. A red silk ribbon
+  lies in the gutter of the open book.
+- While reading, the HUD (title chip, controls, top bar) fades after ~2 s
+  and returns when the mouse moves or a key is pressed; scrolling to zoom
+  doesn't wake it.
+
+The bookmark dragon (`features/reading/bookmarkDragon.ts`): the ribbon no
+longer lies on the page while you read. Reopening a book at a bookmark, the
+ribbon is there in the gutter; a little golden paper dragon (scalloped
+wings, spade tail) unfolds from it in a puff of sparkles, rears up over the
+pages while a gilded note says "You left off here, in <chapter>. Read on.",
+then gathers the ribbon up (it dissolves into sparkles) and flies off.
+Closing the book, it swoops back in, draws the ribbon down the gutter at
+your page and vanishes; the cover shuts with the ribbon hanging out of the
+foot. A first opening just shimmers.
+
+HUD while reading: fades ~2 s after the book opens and stays hidden through
+clicks, mouse moves and page turns. Esc toggles the controls (Esc no longer
+closes the book; E or "Close the book" does).
+
 ## Next
 
-1. User feedback on the camera and the new Meridian.
+1. User feedback on reading.
+2. Atmosphere: ambient sound (birds, well, crickets, the fire), soft footsteps
+   by surface, a page-turn rustle, a thump of a book set down.
 2. Interiors for Linden Quarter and Meridian with their own layouts (they
    reuse the cathedral hall, re-dressed).
 3. Optional: real model packs for the modern/futuristic worlds; the

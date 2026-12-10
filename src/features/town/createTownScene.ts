@@ -225,6 +225,8 @@ export function townSceneFactory(world: WorldConfig, hooks: TownSceneHooks = {},
       },
     });
     const { motion, rig, camera } = player;
+    // The avatar takes part in the glow pass as a dark occluder, so lamps glow behind you, not through you.
+    for (const m of rig.root.getChildMeshes(false)) glow.addIncludedOnlyMesh(m as Mesh);
     camera.camera.maxZ = 1600;
     // Tree crowns: the camera glides in front of them rather than into the leaves.
     const crown = world.look ? { at: 0.8, r: 0.32 } : { at: 0.62, r: 0.33 };

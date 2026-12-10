@@ -17,7 +17,8 @@
     "test:watch": "vitest",
     "check": "npm run typecheck && npm run lint && npm run test",
     "assets:optimize": "node scripts/optimize-assets.mjs",
-    "assets:build:fantasy": "node scripts/build-fantasy-assets.mjs"
+    "assets:build:fantasy": "node scripts/build-fantasy-assets.mjs",
+    "books:build": "node scripts/build-books.mjs"
   },
   "repository": {
     "type": "git",
@@ -26,6 +27,8 @@
   "dependencies": {
     "@babylonjs/core": "^9.39.0",
     "@babylonjs/loaders": "^9.39.0",
+    "@fontsource/eb-garamond": "^5.3.1",
+    "@fontsource/im-fell-english": "^5.3.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router": "^7.18.7"
