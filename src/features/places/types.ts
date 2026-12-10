@@ -62,4 +62,30 @@ export type PlaceMode =
       next(): void;
       goToChapter(i: number): void;
       close(): void;
+    }
+  | {
+      /** Choosing a song from a troupe's songbook (the music room). */
+      kind: 'songbook';
+      troupe: PlaceTroupe;
+      songs: string[];
+      play(i: number): void;
+      leave(): void;
+    }
+  | {
+      /** A troupe is playing; you may be sitting and listening. */
+      kind: 'performing';
+      troupe: PlaceTroupe;
+      song: string;
+      /** True until the band reaches the stage and starts. */
+      starting: boolean;
+      seated: boolean;
+      stop(): void;
     };
+
+/** A band of musicians as the HUD shows it. */
+export interface PlaceTroupe {
+  name: string;
+  style: string;
+  blurb: string;
+  colour: string;
+}

@@ -72,6 +72,7 @@ export function ReadingHud({ mode, world, faded = false }: { mode: PlaceMode; wo
     );
   }
 
+  if (mode.kind !== 'reading') return null;
   // Reading.
   const page = mode.page;
   return (

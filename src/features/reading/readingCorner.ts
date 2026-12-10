@@ -16,12 +16,13 @@ import {
   type TransformNode,
   Vector3,
 } from '@/engine/babylon';
+import { sound } from '@/engine/audio/soundEngine';
 import type { Collider2D } from '@/engine/movement/collision2d';
 import type { Player } from '@/features/avatar/player';
 import type { PlaceBook, PlaceHooks, PlacePrompt } from '@/features/places/types';
 import { type BookMeta, loadBook, readBookmark, saveBookmark, savedBookmark } from './catalogue';
 import { closedBook } from './closedBook';
-import { OpenBook } from './openBook';
+import { BOOK_SIZE, OpenBook } from './openBook';
 import { loadBookFonts } from './pageArt';
 
 /**
@@ -359,6 +360,8 @@ function controller(
     // Reach forward to the shelf; the book comes away as the hand closes on it.
     const reach = player.rig.playOnce('Interact');
     await wait(650);
+    sound.play(['cloth-1', 'cloth-2', 'cloth-3', 'cloth-4'], { volume: 0.3, rateJitter: 0.06 });
+    sound.play('book-place-1', { volume: 0.25, rate: 1.1 });
     slot.node.setEnabled(false);
     carried = i;
     carriedNode = closedBook(scene, slot.meta, `carried-${slot.meta.id}`);
@@ -378,6 +381,7 @@ function controller(
     player.pin({ x: slot.rest.x, y: player.motion.y, z: standPoint.z + 0.35, yaw: 0 });
     const reach = player.rig.playOnce('Interact');
     await wait(500);
+    sound.play(['book-place-1', 'book-place-2'], { volume: 0.45, rateJitter: 0.05 });
     carriedNode?.dispose(false, true);
     carriedNode = null;
     slot.node.setEnabled(true);
@@ -397,6 +401,7 @@ function controller(
     const back = seat.kind === 'armchair' ? -0.08 : 0;
     player.pin({ x: seat.x + fwd.x * back, y: seat.height - 0.34, z: seat.z + fwd.z * back, yaw: seat.yaw });
     player.rig.setSitting(true);
+    sound.play(['cloth-1', 'cloth-2', 'cloth-3', 'cloth-4'], { volume: 0.4, rate: 0.9, rateJitter: 0.05 });
     carriedNode?.setEnabled(false);
     state = { kind: 'sitting', seat, book: null };
     lastPage = null;
@@ -419,10 +424,7 @@ function controller(
     };
     (state as { book: OpenBook | null }).book = book;
     activeBook = book;
-    // Over the shoulder, looking down at the pages.
-    const behind = Math.atan2(-fwd.z, -fwd.x);
-    // From an armchair the camera rises above the wings of the chair.
-    player.camera.setShot({ target: at.clone(), alpha: behind, beta: seat.kind === 'armchair' ? 0.45 : 0.6, radius: seat.kind === 'armchair' ? 0.95 : 0.64 });
+    player.camera.setShot(readingShot(book));
     // Once the camera is over your shoulder, see the book in your own lap:
     // your head steps out of the way, your arms and knees stay.
     window.setTimeout(() => {
@@ -452,6 +454,8 @@ function controller(
       const m = book.bookmark;
       saveBookmark(book.meta.id, { ...readBookmark(book.meta.id), chapter: m.chapter, spread: m.spread });
       // The dragon swoops in and lays the ribbon at your page; then the book shuts on it.
+      // Whatever you zoomed to while reading, the book closes at its normal framing.
+      player.camera.resetShotZoom();
       if (!book.isBusy) await book.dragon.keepPlace();
       await book.close();
       // Hold the shut book a moment before it goes back under your arm.
@@ -462,6 +466,7 @@ function controller(
     carriedNode?.setEnabled(true);
     player.setFirstPerson(false);
     player.rig.setSitting(false);
+    sound.play(['cloth-1', 'cloth-2', 'cloth-3', 'cloth-4'], { volume: 0.4, rateJitter: 0.05 });
     // Step out into the open: from an armchair, to its hall side facing the fire;
     // from a bench, back from the table. The camera swings round behind you.
     const fwd = new Vector3(Math.sin(seat.yaw), 0, Math.cos(seat.yaw));
@@ -567,3 +572,27 @@ function wait(ms: number) {
   return new Promise<void>((r) => window.setTimeout(r, ms));
 }
 
+
+/**
+ * The reading view: from your eyes, looking squarely down onto the open
+ * pages (tipped a little toward you, as you'd hold a book), with the spread
+ * centred and sized to fill the screen whatever its shape.
+ */
+function readingShot(book: OpenBook) {
+  const m = book.root.computeWorldMatrix(true);
+  const up = Vector3.TransformNormal(Vector3.Up(), m).normalize();
+  // The page's foot is nearest the reader (the book's local -z).
+  const towardReader = Vector3.TransformNormal(new Vector3(0, 0, -1), m).normalize();
+  const tip = 0.18;
+  const dir = up.scale(Math.cos(tip)).add(towardReader.scale(Math.sin(tip))).normalize();
+  // Centre on the page surface, a touch toward the top so the text sits at eye level.
+  const target = book.root.getAbsolutePosition().add(up.scale(BOOK_SIZE.block * 0.8));
+  const { w, h } = BOOK_SIZE.page;
+  return {
+    target,
+    alpha: Math.atan2(dir.z, dir.x),
+    beta: Math.acos(Math.max(-1, Math.min(1, dir.y))),
+    radius: 0.45,
+    fit: { width: w * 2 + 0.03, height: h * Math.cos(tip) + 0.02, fill: 0.8 },
+  };
+}

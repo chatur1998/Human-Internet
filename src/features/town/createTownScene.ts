@@ -19,6 +19,13 @@ import {
   Vector3,
 } from '@/engine/babylon';
 import { AssetLibrary, type ModelInstance, placeModel } from '@/engine/assets/AssetLibrary';
+import { type PostFx, createPostFx } from '@/engine/render/postFx';
+import { addWind } from '@/engine/render/wind';
+import { type DriftKind, createDrift } from '@/engine/render/ambientParticles';
+import { createWaterSurface } from '@/engine/render/water';
+import { type Surface, createFootsteps } from '@/engine/audio/footsteps';
+import { createSceneAudio } from '@/engine/audio/sceneAudio';
+import { type LoopHandle, sound } from '@/engine/audio/soundEngine';
 import { type SkyKeyframe, type SkyState, currentHour, skyAt } from '@/engine/environment/dayCycle';
 import { activeTrigger } from '@/engine/interactions/proximity';
 import type { ManagedScene, SceneFactory } from '@/engine/scene/types';
@@ -151,7 +158,7 @@ export function townSceneFactory(world: WorldConfig, hooks: TownSceneHooks = {},
     const look = world.look === 'storybook' ? createStorybookLook(scene, glow) : world.look === 'solarpunk' ? createSolarpunkLook(scene, glow) : null;
     if (look && world.look === 'storybook') storybookFountain(scene, glow, shadows, look);
     else if (look) solarpunkLandmark(scene, glow, shadows, look);
-    else buildLandmark(scene, library, materials, shadows);
+    const wellModel = !look && buildLandmark(scene, library, materials, shadows);
     const blockers: AbstractMesh[] = [];
     // Per enabled building (same order as buildingColliders()): its meshes if
     // it has steps and is walked on as terrain, else null.
@@ -198,7 +205,16 @@ export function townSceneFactory(world: WorldConfig, hooks: TownSceneHooks = {},
       const state = world.dayCycle ? skyAt(world.dayCycle, hourOverride ?? currentHour()) : fixedLook();
       sky.apply(state);
       night = Math.min(1, Math.max(state.stars, state.lampGlow * 0.6));
+      postFx?.setShaftStrength(1 - 0.75 * night);
+      // Birdsong and a breeze by day, crickets by night.
+      ambience?.forest.setVolume(0.55 + 0.25 * (1 - night), 4);
+      ambience?.birds.setVolume(0.5 * (1 - night) ** 2, 4);
+      ambience?.crickets.setVolume(0.45 * night, 4);
+      drift?.setAmount(1 - 0.75 * night);
     };
+    let postFx: PostFx | null = null;
+    let ambience: { forest: LoopHandle; birds: LoopHandle; crickets: LoopHandle } | null = null;
+    let drift: ReturnType<typeof createDrift> | null = null;
     applySky();
     // The clock moves slowly; refreshing every 20 s is plenty.
     const skyTimer = window.setInterval(applySky, 20_000);
@@ -220,7 +236,10 @@ export function townSceneFactory(world: WorldConfig, hooks: TownSceneHooks = {},
       bounds: townBounds(),
       terrain,
       onAction: (action) => {
-        if (action === 'interact' && activeDoor) hooks.onInteract?.(activeDoor.id);
+        if (action === 'interact' && activeDoor) {
+          sound.play('door-open', { volume: 0.5 });
+          hooks.onInteract?.(activeDoor.id);
+        }
         if (action === 'toggle-run') hooks.onRunModeChange?.(player.controls.alwaysRun);
       },
     });
@@ -228,6 +247,52 @@ export function townSceneFactory(world: WorldConfig, hooks: TownSceneHooks = {},
     // The avatar takes part in the glow pass as a dark occluder, so lamps glow behind you, not through you.
     for (const m of rig.root.getChildMeshes(false)) glow.addIncludedOnlyMesh(m as Mesh);
     camera.camera.maxZ = 1600;
+    postFx = createPostFx(scene, camera.camera, { lightShafts: [{ mesh: sky.disc, strength: 1 }], aoRadius: 2, bloom: 0.1 });
+    postFx.setShaftStrength(1 - 0.75 * night);
+
+    // A breeze through the leaves, grass and flowers.
+    const wind = addWind(scene);
+
+    // Sound: the town's ambience, and footsteps on whatever is underfoot.
+    const audio = createSceneAudio(camera.camera);
+    ambience = {
+      forest: audio.loop('amb-forest', { volume: 0.55 + 0.25 * (1 - night), crossfade: 3 }),
+      birds: audio.loop('amb-birds', { volume: 0.5 * (1 - night) ** 2, crossfade: 3 }),
+      crickets: audio.loop('amb-crickets', { volume: 0.45 * night, crossfade: 2 }),
+    };
+    // Each world has its own music: an old wistful air, a café waltz, an airy garden.
+    audio.music(world.look === 'storybook' ? 'storybook' : world.look === 'solarpunk' ? 'garden' : 'town');
+
+    // Water at the heart of the square: the old well's dark surface and trickle,
+    // or the fountain's splash in the newer quarters.
+    const well = look
+      ? null
+      : wellModel
+        ? createWaterSurface(scene, { name: 'well-water', radius: 1.0, x: 0, y: 0.95, z: 0 })
+        : createWaterSurface(scene, { name: 'well-water', radius: LANDMARK.radius - 0.15, x: 0, y: 0.78, z: 0 });
+    audio.water(look ? { at: { x: 0, y: 1.6, z: 0 }, kind: 'fountain', volume: world.look === 'solarpunk' ? 0.55 : 0.8 } : { at: { x: 0, y: 1, z: 0 }, kind: 'well', volume: 1 });
+    // Leaves, petals or seed fluff on the breeze, thinner at night.
+    const driftKind: DriftKind = world.look === 'storybook' ? 'petals' : world.look === 'solarpunk' ? 'seeds' : 'leaves';
+    drift = createDrift(scene, driftKind);
+    drift.setAmount(1 - 0.75 * night);
+    const laneSurface: Surface = world.laneSurface === 'dirt' ? 'dirt' : 'stone';
+    const surfaceAt = (x: number, z: number, y: number): Surface => {
+      if (y > 0.25) return 'stone';
+      if (Math.hypot(x, z) < TOWN_LAYOUT.plazaRadius + 0.3) return 'stone';
+      for (const street of plan.streets) {
+        const half = street.width / 2 + 0.2;
+        for (let i = 0; i < street.points.length - 1; i++) {
+          const [ax, az] = street.points[i]!;
+          const [bx, bz] = street.points[i + 1]!;
+          const dx = bx - ax;
+          const dz = bz - az;
+          const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+          if (Math.hypot(x - (ax + dx * t), z - (az + dz * t)) < half) return street.surface === 'main' ? 'stone' : laneSurface;
+        }
+      }
+      return 'grass';
+    };
+    const footsteps = createFootsteps(surfaceAt);
     // Tree crowns: the camera glides in front of them rather than into the leaves.
     const crown = world.look ? { at: 0.8, r: 0.32 } : { at: 0.62, r: 0.33 };
     camera.setSoftObstacles(
@@ -260,6 +325,10 @@ export function townSceneFactory(world: WorldConfig, hooks: TownSceneHooks = {},
       const dt = Math.min(engine.getDeltaTime() / 1000, 0.1);
       time += dt;
       player.update(dt, blockers);
+      footsteps.update(dt, player.isPinned ? 0 : motion.speed, motion.position.x, motion.y, motion.position.z);
+      audio.update();
+      well?.update(dt);
+      drift?.update(motion.position);
       villagers.update(dt, motion.position);
       whimsy?.update(dt, time, night);
       scenery.look?.update(dt, time, night);
@@ -323,6 +392,10 @@ export function townSceneFactory(world: WorldConfig, hooks: TownSceneHooks = {},
         window.clearInterval(skyTimer);
         tick.remove();
         villagers.dispose();
+        // Sound first, so nothing below can leave the town's birds singing in the next place.
+        audio.dispose();
+        postFx?.dispose();
+        wind.dispose();
         sky.dispose();
         player.dispose();
         library.dispose();
@@ -421,9 +494,10 @@ function tryModel(
   return model;
 }
 
-function buildLandmark(scene: Scene, library: AssetLibrary, materials: TownMaterials, shadows: ShadowGenerator): void {
+/** The well in the square; true if the real model was used (else a simple basin). */
+function buildLandmark(scene: Scene, library: AssetLibrary, materials: TownMaterials, shadows: ShadowGenerator): boolean {
   const fit = { width: LANDMARK.radius * 2, depth: LANDMARK.radius * 2 };
-  if (tryModel(library, shadows, 'landmark', 'landmark', { x: 0, z: 0, yaw: 0, fit })) return;
+  if (tryModel(library, shadows, 'landmark', 'landmark', { x: 0, z: 0, yaw: 0, fit })) return true;
 
   const basin = CreateCylinder('landmark-basin', { diameter: LANDMARK.radius * 2, height: 0.8, tessellation: 32 }, scene);
   basin.position.y = 0.4;
@@ -443,6 +517,7 @@ function buildLandmark(scene: Scene, library: AssetLibrary, materials: TownMater
 
   shadows.addShadowCaster(basin);
   shadows.addShadowCaster(column);
+  return false;
 }
 
 function buildBuilding(

@@ -3,20 +3,27 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { NotFoundPage } from '@/components/NotFoundPage';
 import { CenteredMessage } from '@/components/CenteredMessage';
 import { useEngineScene } from '@/engine/core/useEngineScene';
+import { SoundPanel } from '@/features/sound/SoundPanel';
 import { savePreferences } from '@/services/preferences';
 import type { WorldConfig } from '@/types/world';
 import { supportsWebGL } from '@/utils/webgl';
 import { getWorld } from '@/worlds/registry';
 import type { SceneFactory } from '@/engine/scene/types';
 import { librarySceneFactory } from '@/features/library/createLibraryScene';
+import { musicRoomSceneFactory } from '@/features/musicroom/createMusicRoomScene';
+import { MusicHud } from '@/features/musicroom/MusicHud';
 import type { PlaceHooks, PlaceMode, PlacePrompt } from '@/features/places/types';
 import { ReadingHud } from '@/features/reading/ReadingHud';
 import { townSceneFactory } from './createTownScene';
 import type { BuildingId } from './townLayout';
 
 /** Buildings that can be entered, and how their interiors are built. */
-const INTERIORS: Partial<Record<BuildingId, { title: string; arriving: string; factory: (w: WorldConfig, h: PlaceHooks) => SceneFactory }>> = {
+const INTERIORS: Partial<
+  Record<BuildingId, { title: string; arriving: string; factory: (w: WorldConfig, h: PlaceHooks) => SceneFactory; worlds?: string[] }>
+> = {
   library: { title: 'The Library', arriving: 'Stepping into the Library…', factory: librarySceneFactory },
+  // So far only Lanternhollow's music room (a gnome tavern) is built.
+  'music-room': { title: 'The Merry Toadstool', arriving: 'Pushing open the tavern door…', factory: musicRoomSceneFactory, worlds: ['fantasy'] },
 };
 type Interior = keyof typeof INTERIORS;
 const isInterior = (id: string | undefined | null): id is Interior => !!id && id in INTERIORS;
@@ -32,7 +39,7 @@ export function WorldPage() {
   }, [world]);
 
   if (!world) return <NotFoundPage />;
-  if (placeId && !isInterior(placeId)) return <NotFoundPage />;
+  if (placeId && (!isInterior(placeId) || (INTERIORS[placeId]!.worlds && !INTERIORS[placeId]!.worlds!.includes(world.id)))) return <NotFoundPage />;
   if (!webgl) {
     return (
       <CenteredMessage title="3D isn’t available here">
@@ -105,7 +112,7 @@ function WorldViewport({ world, place, from }: { world: WorldConfig; place: Inte
       onModeChange: setMode,
       onInteract: (id) => {
         if (!place) {
-          if (isInterior(id)) go(`/world/${world.id}/${id}`);
+          if (isInterior(id) && (!INTERIORS[id]!.worlds || INTERIORS[id]!.worlds!.includes(world.id))) go(`/world/${world.id}/${id}`);
           else setNotice('These doors open in a later build.');
           return;
         }
@@ -150,6 +157,7 @@ function WorldViewport({ world, place, from }: { world: WorldConfig; place: Inte
           <p className="text-xs opacity-70">{interior ? world.name : world.tagline}</p>
         </div>
         <nav className="pointer-events-auto flex gap-2">
+          <SoundPanel world={world} />
           {place && (
             <HudLink to={`/world/${world.id}?from=${place}`} world={world}>
               Step outside
@@ -164,7 +172,10 @@ function WorldViewport({ world, place, from }: { world: WorldConfig; place: Inte
         </nav>
       </div>
 
-      {status === 'ready' && mode && <ReadingHud key={mode.kind} mode={mode} world={world} faded={immersed} />}
+      {status === 'ready' && mode && (mode.kind === 'songbook' || mode.kind === 'performing') && <MusicHud mode={mode} world={world} />}
+      {status === 'ready' && mode && mode.kind !== 'songbook' && mode.kind !== 'performing' && (
+        <ReadingHud key={mode.kind} mode={mode} world={world} faded={immersed} />
+      )}
       {status === 'ready' && notice && !prompt && (
         <p
           role="status"
@@ -174,7 +185,7 @@ function WorldViewport({ world, place, from }: { world: WorldConfig; place: Inte
           {notice}
         </p>
       )}
-      {status === 'ready' && (mode?.kind !== 'browse' && mode?.kind !== 'reading') && (
+      {status === 'ready' && (mode?.kind !== 'browse' && mode?.kind !== 'reading' && mode?.kind !== 'songbook' && mode?.kind !== 'performing') && (
         <div className="pointer-events-none absolute inset-x-0 bottom-5 flex flex-col items-center gap-3 px-4">
           {prompt && (
             <p
@@ -199,7 +210,7 @@ function WorldViewport({ world, place, from }: { world: WorldConfig; place: Inte
             style={{ backgroundColor: `${world.ui.surface}cc`, color: world.ui.text }}
           >
             <Key>WASD</Key> walk · <Key>Shift</Key> {alwaysRun ? 'walk' : 'run'} · <Key>R</Key> always run
-            {alwaysRun ? ' (on)' : ''} · drag to look · scroll to zoom · <Key>M</Key> map view
+            {alwaysRun ? ' (on)' : ''} · drag to look · scroll to zoom · <Key>M</Key> map view · <Key>N</Key> sound
           </p>
         </div>
       )}

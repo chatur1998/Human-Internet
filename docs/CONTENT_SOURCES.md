@@ -30,3 +30,28 @@ Rings*, *The Hobbit* (Tolkien estate), *A Song of Ice and Fire*.
 ## Typefaces
 
 EB Garamond and IM Fell English (SIL Open Font License), via `@fontsource`.
+
+## Sounds
+
+All CC0 (public domain; no attribution required). The downloads sit in
+`assets-src/audio/` (not committed); `npm run audio:build` (needs ffmpeg)
+turns them into `public/audio/*.ogg` and `*.m4a`.
+
+| Sound | Source |
+| --- | --- |
+| Footsteps (grass, stone, wood, rug) | Kenney, [Impact Sounds](https://kenney.nl/assets/impact-sounds) |
+| Footsteps (dirt), books, cloth, doors | Kenney, [RPG Audio](https://kenney.nl/assets/rpg-audio) |
+| Daytime forest bed | TinyWorlds, [Forest Ambience](https://opengameart.org/content/forest-ambience) |
+| Birdsong | isaiah658, [Ambient Bird Sounds](https://opengameart.org/content/ambient-bird-sounds) |
+| Night crickets | Wolfgang_, [Crickets Ambient Noise](https://opengameart.org/content/crickets-ambient-noise-loopable) |
+| Library fire | [Fireplace sound loop](https://opengameart.org/content/fireplace-sound-loop); pops from AntumDeluge, [Fire Crackling](https://opengameart.org/content/fire-crackling) |
+| Library hall tone | JaggedStone, [Loopable Dungeon Ambience](https://opengameart.org/content/loopable-dungeon-ambience) |
+
+The dragon's chimes are synthesised in the browser (no file).
+
+## Characters
+
+The tavern gnome: "Low poly Gnome" by Trekkerac (CC0),
+https://happykeys.itch.io/low-poly-gnome. Source files in
+`assets-src/fantasy/gnome.*`; the game uses `public/assets/worlds/fantasy/gnome.glb`
+and its palette (`gnome-palette.png`), recoloured per gnome.

@@ -9,6 +9,7 @@ import {
   VertexData,
   Texture,
 } from '@/engine/babylon';
+import { sound } from '@/engine/audio/soundEngine';
 import type { Book, BookMeta, Bookmark } from './catalogue';
 import { type LaidOutChapter, paginateChapter, spreadCount } from './paginate';
 import { BookmarkDragon } from './bookmarkDragon';
@@ -355,6 +356,7 @@ export class OpenBook {
     this.emit();
     this.phase = 'opening';
     this.t = 0;
+    sound.play('book-open', { volume: 0.55, rateJitter: 0.05 });
     return new Promise((resolve) => (this.opening = { resolve }));
   }
 
@@ -405,6 +407,7 @@ export class OpenBook {
     const dest = to ?? this.target(dir);
     if (!dest) return;
     const from = this.mark;
+    sound.play(['book-flip-1', 'book-flip-2', 'book-flip-3'], { volume: 0.42, rateJitter: 0.08, volumeJitter: 0.15 });
     if (dir > 0) {
       // Leaf: current right page on the front, next left page on the back; reveal the next right page beneath.
       this.paint(this.textures.front, from.chapter, from.spread * 2 + 1);
@@ -437,6 +440,7 @@ export class OpenBook {
       const e = easeInOut(this.t);
       this.setCover(this.phase === 'opening' ? -Math.PI * (1 - e) : -Math.PI * e);
       if (this.t >= 1) {
+        if (this.phase === 'closing') sound.play('book-close', { volume: 0.6, rateJitter: 0.04 });
         this.phase = this.phase === 'opening' ? 'open' : 'closed';
         this.opening?.resolve();
         this.opening = null;

@@ -48,7 +48,15 @@ export class EngineHost {
     this.disposeActive();
 
     const next = await factory(this.engine);
-    await next.scene.whenReadyAsync();
+    try {
+      await next.scene.whenReadyAsync();
+    } catch (err) {
+      // Superseded while loading (the engine went away): tidy up quietly.
+      // Disposing matters: a scene can own things outside the engine, like sound.
+      next.dispose();
+      if (this.disposed || token !== this.loadToken) return null;
+      throw err;
+    }
 
     if (this.disposed || token !== this.loadToken) {
       next.dispose();

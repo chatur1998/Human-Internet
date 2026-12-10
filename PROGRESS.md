@@ -273,11 +273,132 @@ HUD while reading: fades ~2 s after the book opens and stays hidden through
 clicks, mouse moves and page turns. Esc toggles the controls (Esc no longer
 closes the book; E or "Close the book" does).
 
+## Feel pass, part 1: sound, light, wind
+
+- **Sound** (`src/engine/audio/`): one Web Audio engine for the whole app.
+  It starts on the first click or key press, cross-fades loops into
+  themselves, places sounds in 3D (the Library fire is heard from the
+  fireplace) and has a gentle limiter. Sound is on by default; the speaker
+  button in the top bar or **N** toggles it, and the choice is remembered.
+  - Town: forest bed and birdsong by day, crickets by night, following the
+    day cycle; a door creak when you go in.
+  - Library: the hush of the hall, the fire with the odd pop, a door on arrival.
+  - Footsteps follow your stride on whatever is underfoot: cobbles and the
+    square (stone), lanes (dirt in rural worlds), grass, the nave runner and
+    hearth rug (rug), gallery boards (wood).
+  - Reading: rustle when you take a book, cloth when you sit or stand, the
+    cover opening and closing, a page flip with every turn, a book set back
+    on the stand. The bookmark dragon has its own synthesised chimes: rising
+    as it unfolds, falling as it carries off the ribbon, a soft bell when it
+    lays the ribbon down.
+  - Sounds are built from CC0 downloads by `npm run audio:build`
+    (see docs/CONTENT_SOURCES.md).
+- **Post-processing** (`src/engine/render/postFx.ts`), on in the town and
+  Library: 4x MSAA + FXAA, ambient occlusion (soft contact shadows), light
+  shafts from the sun and the rose window (only when you're facing them),
+  light bloom on candles and lamps, a little sharpening and film grain.
+  `?fx=low` drops the costly parts (AO, shafts); `?fx=off` turns it all off;
+  `?fxoff=ao,shafts,bloom,grain,sharpen` switches single effects off.
+- **Wind** (`src/engine/render/wind.ts`): tree crowns, pines, grass, bushes
+  and flowers sway in the vertex shader, more the higher up they are, with
+  slow gusts and a quicker leaf flutter. Procedural trees in Linden Quarter
+  and Meridian share one material with buildings, so they don't sway yet.
+
+## Sound fixes, music and a mixer
+
+- **Bug:** the town's birds and crickets kept playing inside the Library.
+  A scene abandoned while still loading (React dev mode mounts twice, or a
+  fast navigation) was never disposed. Now a scene's sounds belong to the
+  scene and stop whenever it goes; a scene abandoned while loading never
+  starts its sounds; and the engine disposes a superseded scene even if it
+  failed to get ready. Checked headless: entering the Library leaves only
+  the hall and the fire playing.
+- Footsteps are about half as loud.
+- The Library's hall tone is now only the low wind of the recording; its
+  water drips (which could pass for birds) are filtered out.
+- **Music** (`src/engine/audio/music.ts`): very quiet ambient music, composed
+  as it plays: slow soft chords and the odd music-box note in a long
+  reverb. A brighter, quicker mood in the town; a lower, slower one in the
+  Library that swells slightly when you sit down to read. No files.
+- **Mixer** (`src/features/sound/SoundPanel.tsx`): the speaker button opens
+  a small panel: sound on/off, overall volume, music (with its own on/off),
+  ambience, and footsteps & effects. N still mutes everything. All settings
+  are remembered (`human-internet:sound-settings`).
+
+## Reading view
+
+- Sitting down to read now frames the open book squarely: the camera looks
+  down onto the pages from your eyes (tipped slightly toward you), with the
+  spread centred and sized to fill most of the screen at any window shape
+  (`Shot.fit` in `followCamera.ts`, `readingShot()` in `readingCorner.ts`).
+- The wheel zooms toward the centre of the pages and the book stays
+  centred; a drag can only tilt the view a little.
+- Zoom never carries over: as you close the book it glides back to the
+  normal framing, and after standing up the camera returns to a comfortable
+  walking distance (the one you had, kept between 4 and 9 m).
+
+## Feel pass, part 2: water, drift, dust
+
+- **Water:** the well in Lanternhollow's square now holds dark, glossy water
+  whose ripples drift and turn, catching the sun (`src/engine/render/water.ts`).
+  Its sound is made in the browser, no recording: a quiet trickle and the odd
+  drip at the well; a busy splash at the Linden Quarter fountain and a softer
+  one at Meridian's pool (`sound.water()`, positional, on the ambience channel).
+- **Drift** (`src/engine/render/ambientParticles.ts`): leaves on the breeze in
+  Lanternhollow, blossom petals in Linden Quarter, seed fluff in Meridian, in a
+  box that follows you; thinner at night.
+- **Dust motes** in the Library, slowly turning around you, warm by day and
+  cool by night.
+- **Fix:** streets flickered where they crossed (coplanar overlapping strips
+  z-fighting). Street strips no longer write depth and are drawn lanes first,
+  main streets over them, so overlaps are stable.
+
+## Music Room, phase 1: The Merry Toadstool (Lanternhollow)
+
+- A gnome tavern (`src/features/musicroom/`): oak and plaster under dark
+  beams, a hearth with a crackling fire, the bar with shelves of bottles and
+  barrels, wagon-wheel chandeliers, tables with mugs and candles, a
+  toadstool stage with a red curtain and a painted sign.
+- Five troupes of gnomes (`troupes.ts`), each in its own alcove with a
+  banner: the Mossbank Minstrels (folk ballads), the Thistledown Fiddlers
+  (jigs and reels), the Candlewick Choir (hymns and carols), Old Mother
+  Bramble (lullabies, harp) and the Brassbuckle Pipes & Drums (marches).
+  They noodle quietly on their instruments while they wait.
+- Press E at a troupe: their songbook opens (five songs; click or press
+  1–5). They hop up onto the stage and play; the stage light takes their
+  colour; gnomes at the tables get up and dance; the background music
+  makes way. When the tune ends they bow and hop back. Stop ends it early.
+- Benches face the stage: E to sit and listen. The knight sways in time.
+- The gnome (`gnome.ts`) is a CC0 rigged model (Trekkerac, "Low poly
+  Gnome") with a joint per body part, posed in code: idle, seated,
+  hopping, bowing, playing (lute, fiddle, pipe, bagpipe, drums, frame drum,
+  harp, singing) and three dances. One model, recoloured per gnome via its
+  palette texture. Instruments are simple props in the gnome's own frame.
+- The tunes (`src/engine/audio/troupeMusic.ts`) are composed in the browser
+  from a seed per song (same song, same tune): folk-style A A B A phrases in
+  a mode, with the troupe's accompaniment and voices (recorder, fiddle,
+  "ooh" choir, harp, lute, drone, drums), played from the stage. They use
+  the Music volume, even when background music is switched off. Real
+  recordings come later; the songbook says so.
+- Fixes and life (after first try): gnomes faced backwards (model turned the
+  wrong way; now yaw 0 faces +z like everything else). Every stool round
+  the tables that a gnome isn't using, and three bar stools, can be sat on
+  (benches face the stage, stools the table, the bar the barkeep). A proper
+  bar: counter with brass foot-rail, keg and tap, tankards hanging over it,
+  a chalkboard menu, a barkeep gnome polishing tankards, a regular on a bar
+  stool. Table gnomes sip from their mugs, and now and then a whole table
+  raises them together with a clink. Bunting between the beams, lanterns on
+  the posts.
+- Only Lanternhollow has a music room for now; the other worlds' doors
+  still say "later build".
+
 ## Next
 
 1. User feedback on reading.
-2. Atmosphere: ambient sound (birds, well, crickets, the fire), soft footsteps
-   by surface, a page-turn rustle, a thump of a book set down.
+2. Music Room phase 2: regulars at the tables, a waiter pouring, the room
+   changing with each genre, tuning the tunes and poses from feedback.
+   Then real recordings, the record-player room (Linden Quarter) and a
+   futuristic one (Meridian); more books, the Gallery and a cinema.
 2. Interiors for Linden Quarter and Meridian with their own layouts (they
    reuse the cathedral hall, re-dressed).
 3. Optional: real model packs for the modern/futuristic worlds; the

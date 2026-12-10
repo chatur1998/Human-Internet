@@ -18,7 +18,8 @@
     "check": "npm run typecheck && npm run lint && npm run test",
     "assets:optimize": "node scripts/optimize-assets.mjs",
     "assets:build:fantasy": "node scripts/build-fantasy-assets.mjs",
-    "books:build": "node scripts/build-books.mjs"
+    "books:build": "node scripts/build-books.mjs",
+    "audio:build": "node scripts/build-audio.mjs"
   },
   "repository": {
     "type": "git",

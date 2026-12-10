@@ -63,3 +63,12 @@ import '@babylonjs/core/Culling/ray';
 // Animation groups from GLB characters.
 import '@babylonjs/core/Animations/animatable';
 export { PointerEventTypes } from '@babylonjs/core/Events/pointerEvents';
+export { DefaultRenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline';
+export { SSAO2RenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/ssao2RenderingPipeline';
+export { VolumetricLightScatteringPostProcess } from '@babylonjs/core/PostProcesses/volumetricLightScatteringPostProcess';
+export { MaterialPluginBase } from '@babylonjs/core/Materials/materialPluginBase';
+export type { Camera } from '@babylonjs/core/Cameras/camera';
+export type { UniformBuffer } from '@babylonjs/core/Materials/uniformBuffer';
+export type { SubMesh } from '@babylonjs/core/Meshes/subMesh';
+export { ParticleSystem } from '@babylonjs/core/Particles/particleSystem';
+import '@babylonjs/core/Particles/particleSystemComponent';

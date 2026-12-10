@@ -1,3 +1,8 @@
+import { createPostFx } from '@/engine/render/postFx';
+import { createDustMotes } from '@/engine/render/ambientParticles';
+import { type Surface, createFootsteps } from '@/engine/audio/footsteps';
+import { createSceneAudio } from '@/engine/audio/sceneAudio';
+import { sound } from '@/engine/audio/soundEngine';
 import {
   type AbstractMesh,
   Color3,
@@ -714,6 +719,18 @@ export function librarySceneFactory(world: WorldConfig, hooks: PlaceHooks = {}):
       const dt = Math.min(engine.getDeltaTime() / 1000, 0.1);
       time += dt;
       player.update(dt, blockers);
+      footsteps.update(dt, player.isPinned ? 0 : player.motion.speed, player.motion.position.x, player.motion.y, player.motion.position.z);
+      audio.update();
+      dust.update({ x: player.motion.position.x, y: player.motion.y, z: player.motion.position.z });
+      if (player.isPinned !== seated) {
+        seated = player.isPinned;
+        music.setLevel(seated ? 1.35 : 1);
+      }
+      nextPop -= dt;
+      if (nextPop < 0) {
+        nextPop = 4 + Math.random() * 9;
+        sound.play('fire-pop', { volume: 0.35, volumeJitter: 0.3, rateJitter: 0.1, at: firePos });
+      }
       for (const m of magic) m.update(dt, time);
       for (const f of flames) {
         const k = 1 + Math.sin(time * 9 + f.phase) * 0.08 + Math.sin(time * 23 + f.phase * 2) * 0.05;
@@ -766,6 +783,33 @@ export function librarySceneFactory(world: WorldConfig, hooks: PlaceHooks = {}):
       },
     };
     if (import.meta.env.DEV) window.__town = debug;
+    // Light streams from the rose window past the pillars; warm by day, a faint moonlit glow by night.
+    const postFx = createPostFx(scene, player.camera.camera, {
+      lightShafts: [{ mesh: rose, strength: 0.55 + 0.6 * daylight }],
+      aoRadius: 1.1,
+      aoStrength: 1.2,
+      bloom: 0.14,
+    });
+
+    // Sound: the hush of a great stone hall, the fire, and footsteps on stone, rugs and gallery boards.
+    const audio = createSceneAudio(player.camera.camera);
+    audio.loop('amb-hall', { volume: 0.3, crossfade: 4 });
+    // Soft music for reading; a little fuller once you sit down with a book.
+    const music = audio.music(world.look === 'storybook' ? 'storybook-quiet' : world.look === 'solarpunk' ? 'garden-quiet' : 'library');
+    let seated = false;
+    const firePos = { x: 0, y: 1, z: D - 2.2 };
+    audio.loop('fire-loop', { volume: 0.9, at: firePos, near: 2.5, far: 22, crossfade: 2.5 });
+    let nextPop = 3;
+    sound.play('door-close', { volume: 0.35, delay: 0.1 });
+    const surfaceAt = (x: number, z: number, y: number): Surface => {
+      if (y > G1 - 0.5) return 'wood';
+      if (Math.abs(x) < 1.7 && z > -20 && z < 14) return 'rug';
+      if (Math.abs(x) < 1.8 && z > 20.4 && z < 22.6) return 'rug';
+      return 'stone';
+    };
+    const footsteps = createFootsteps(surfaceAt);
+    // Dust turning slowly in the air of the nave, catching the candle and window light.
+    const dust = createDustMotes(scene, { count: 260, color: daylight > 0.3 ? '#ffe2a8' : '#c9d2ff' });
 
     function candle(x: number, y: number, z: number, height = 0.22) {
       const c = CreateCylinder('lib-candle', { diameter: 0.07, height, tessellation: 8 }, scene);
@@ -786,7 +830,9 @@ export function librarySceneFactory(world: WorldConfig, hooks: PlaceHooks = {}):
       dispose: () => {
         if (window.__town === debug) delete window.__town;
         tick.remove();
+        audio.dispose();
         reading?.dispose();
+        postFx.dispose();
         player.dispose();
         library.dispose();
         scene.dispose();

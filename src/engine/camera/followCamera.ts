@@ -33,6 +33,22 @@ const DEFAULTS: FollowCameraOptions = {
  * Only meshes flagged with `isCameraBlocker` occlude, so the ray test runs
  * against a handful of simple invisible boxes, not detailed models.
  */
+/** Field of view (vertical) held during a fixed shot. */
+const SHOT_FOV = 0.8;
+
+/**
+ * A fixed view. With `fit`, the distance is worked out so a subject of that
+ * size (metres) fills the screen at any window shape; `radius` is then only
+ * the starting guess.
+ */
+export interface Shot {
+  target: Vector3;
+  alpha: number;
+  beta: number;
+  radius: number;
+  fit?: { width: number; height: number; fill?: number };
+}
+
 export class FollowCamera {
   readonly camera: ArcRotateCamera;
   private readonly options: FollowCameraOptions;
@@ -113,27 +129,39 @@ export class FollowCamera {
   }
 
   /** A fixed shot the camera glides to and holds (reading, browsing a shelf). */
-  private shot: { target: Vector3; alpha: number; beta: number; radius: number } | null = null;
+  private shot: Shot | null = null;
+  /** Your zoom within a framed shot, as a factor of the framing (1 = framed exactly). */
+  private shotZoom = 1;
+  private shotZoomGoal: number | null = null;
   private saveLimits: { lower: number; upper: number; lowerBeta: number; upperBeta: number; minZ: number; radius: number; beta: number } | null = null;
 
   /** Glide to a set view and stay there (you can still look around a little). Pass null to return to following. */
-  setShot(shot: { target: Vector3; alpha: number; beta: number; radius: number } | null, returnAlpha?: number): void {
+  setShot(shot: Shot | null, returnAlpha?: number): void {
     const c = this.camera;
     if (shot && !this.saveLimits) {
       this.saveLimits = { lower: c.lowerRadiusLimit ?? 0, upper: c.upperRadiusLimit ?? 100, lowerBeta: c.lowerBetaLimit ?? 0, upperBeta: c.upperBetaLimit ?? Math.PI, minZ: c.minZ, radius: this.preferredRadius, beta: c.beta };
-      c.lowerRadiusLimit = Math.min(0.2, shot.radius * 0.5);
-      c.upperRadiusLimit = Math.max(shot.radius * 2.2, 2);
       c.minZ = 0.02;
+    }
+    if (shot) {
+      c.lowerRadiusLimit = 0.05;
+      c.upperRadiusLimit = Math.max(shot.radius * 2.5, 2.5);
+      c.lowerBetaLimit = 0.02;
+      this.shotZoom = 1;
+      this.shotZoomGoal = null;
     }
     if (!shot && this.saveLimits) {
       c.lowerRadiusLimit = this.saveLimits.lower;
       c.upperRadiusLimit = this.saveLimits.upper;
+      c.lowerBetaLimit = this.saveLimits.lowerBeta;
       c.minZ = this.saveLimits.minZ;
-      // Ease back out to the view you had before the shot.
+      // Ease back out to a comfortable walking view: the one you had before,
+      // unless that was very close or far (zooming while reading never carries over).
       this.lastSetRadius = c.radius;
       this.preferredRadius = c.radius;
       this.clearFor = 1;
-      this.goal = { radius: this.saveLimits.radius, beta: this.saveLimits.beta, alpha: returnAlpha === undefined ? undefined : nearestAngle(c.alpha, returnAlpha) };
+      const back = clamp(this.saveLimits.radius, 4, Math.min(9, this.options.maxDistance));
+      const beta = clamp(this.saveLimits.beta, 1.0, 1.35);
+      this.goal = { radius: back, beta, alpha: returnAlpha === undefined ? undefined : nearestAngle(c.alpha, returnAlpha) };
       this.saveLimits = null;
     }
     this.shot = shot ? { ...shot, target: shot.target.clone(), alpha: nearestAngle(c.alpha, shot.alpha) } : null;
@@ -141,20 +169,58 @@ export class FollowCamera {
   }
   private shotT = 0;
 
+  /** Glide your zoom within the current shot back to its framing (e.g. as the book closes). */
+  resetShotZoom(): void {
+    if (this.shot) this.shotZoomGoal = 1;
+  }
+
+  /** The distance that frames the shot's subject on screen, at the current aspect ratio. */
+  private shotRadius(shot: Shot): number {
+    if (!shot.fit) return shot.radius;
+    const half = Math.tan(SHOT_FOV / 2);
+    const aspect = this.camera.getEngine().getAspectRatio(this.camera) || 1.6;
+    const fill = shot.fit.fill ?? 0.88;
+    const byHeight = shot.fit.height / 2 / half / fill;
+    const byWidth = shot.fit.width / 2 / (half * aspect) / fill;
+    return Math.max(byHeight, byWidth);
+  }
+
   update(focus: Vector3, dt: number, blockers: readonly AbstractMesh[]): void {
     const o = this.options;
     const c = this.camera;
     if (this.shot) {
-      // Glide in over about a second, then leave the view to the player's small adjustments.
+      const shot = this.shot;
       this.shotT += dt;
+      const framed = this.shotRadius(shot);
       if (this.shotT < 1.4) {
+        // Glide in over about a second.
         const k = 3.2;
-        c.target.set(approach(c.target.x, this.shot.target.x, k, dt), approach(c.target.y, this.shot.target.y, k, dt), approach(c.target.z, this.shot.target.z, k, dt));
-        c.alpha = approach(c.alpha, this.shot.alpha, k, dt);
-        c.beta = approach(c.beta, this.shot.beta, k, dt);
-        c.radius = approach(c.radius, this.shot.radius, k, dt);
+        c.target.set(approach(c.target.x, shot.target.x, k, dt), approach(c.target.y, shot.target.y, k, dt), approach(c.target.z, shot.target.z, k, dt));
+        c.alpha = approach(c.alpha, shot.alpha, k, dt);
+        c.beta = approach(c.beta, shot.beta, k, dt);
+        c.radius = approach(c.radius, framed, k, dt);
+      } else if (shot.fit) {
+        // Settled on a framed subject (the open book): the wheel zooms toward
+        // its centre, the subject stays centred, and a drag can only tilt the
+        // view a little before it eases back.
+        const wheel = c.radius / Math.max(0.001, this.lastSetRadius);
+        if (Math.abs(wheel - 1) > 1e-4) {
+          this.shotZoomGoal = null;
+          this.shotZoom = clamp(this.shotZoom * wheel, 0.45, 1.8);
+        }
+        if (this.shotZoomGoal !== null) {
+          this.shotZoom = approach(this.shotZoom, this.shotZoomGoal, 4, dt);
+          if (Math.abs(this.shotZoom - this.shotZoomGoal) < 0.002) this.shotZoomGoal = null;
+        }
+        c.radius = approach(c.radius, framed * this.shotZoom, 12, dt);
+        c.target.set(approach(c.target.x, shot.target.x, 6, dt), approach(c.target.y, shot.target.y, 6, dt), approach(c.target.z, shot.target.z, 6, dt));
+        const reach = 0.35;
+        const da = clamp(c.alpha - shot.alpha, -reach, reach);
+        const db = clamp(c.beta - shot.beta, -reach * 0.7, reach * 0.7);
+        c.alpha = shot.alpha + da;
+        c.beta = shot.beta + db;
       }
-      c.fov = approach(c.fov, 0.8, 3, dt);
+      c.fov = approach(c.fov, SHOT_FOV, 3, dt);
       this.lastSetRadius = c.radius;
       return;
     }

@@ -23,6 +23,8 @@ export interface SkyRig {
   apply(state: SkyState): void;
   /** Keep the sky and the sun disc centred on the camera. */
   follow(position: Vector3): void;
+  /** The sun (or moon) disc: the source for light shafts. */
+  readonly disc: Mesh;
   dispose(): void;
 }
 
@@ -176,6 +178,7 @@ export function createSky(
   };
 
   return {
+    disc,
     apply(s) {
       paint(s);
       scene.fogColor = color3(s.fogColor);

@@ -49,6 +49,11 @@ export function buildGround(
   streetMat.diffuseTexture = cobble;
   streetMat.specularColor.set(0.03, 0.03, 0.03);
   streetMat.zOffset = -1;
+  // Strips overlap where streets cross. Coplanar overlaps would flicker
+  // (z-fighting), so the strips don't write depth: wherever two overlap, the
+  // one drawn later simply wins, the same way every frame. Lanes are drawn
+  // first, main streets over them, the square over both.
+  streetMat.disableDepthWrite = true;
   // Outer lanes: cobbles too, or packed earth for older-feeling worlds.
   let laneMat = streetMat;
   if (world.laneSurface === 'dirt') {
@@ -56,8 +61,10 @@ export function buildGround(
     laneMat.diffuseTexture = paintDirt(scene, 'lane-dirt', mixHex(env.pathColor, '#7a5a3a', 0.45), false);
     laneMat.specularColor.set(0, 0, 0);
     laneMat.zOffset = -1;
+    laneMat.disableDepthWrite = true;
   }
-  for (const street of streets) {
+  const ordered = [...streets.filter((s) => s.surface !== 'main'), ...streets.filter((s) => s.surface === 'main')];
+  for (const street of ordered) {
     const material = street.surface === 'main' ? streetMat : laneMat;
     for (let i = 0; i < street.points.length - 1; i++) {
       const [ax, az] = street.points[i]!;

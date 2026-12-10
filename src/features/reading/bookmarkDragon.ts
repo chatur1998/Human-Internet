@@ -10,6 +10,7 @@ import {
   Vector3,
   VertexData,
 } from '@/engine/babylon';
+import { sound } from '@/engine/audio/soundEngine';
 
 /**
  * The keeper of your place: a little golden paper dragon that lives in the
@@ -151,6 +152,7 @@ export class BookmarkDragon {
 
   /** A soft shimmer across the pages (a first opening). */
   shimmer() {
+    sound.chime({ notes: [1568, 2093, 2637], volume: 0.12, spacing: 0.12 });
     for (let i = 0; i < 26; i++) {
       this.sparkles.emit(new Vector3((Math.random() - 0.5) * 0.36, 0.03, (Math.random() - 0.5) * this.pageH * 0.8), 1, 0.05, 0.08);
     }
@@ -164,6 +166,9 @@ export class BookmarkDragon {
     this.setRibbon(true);
     this.root.setEnabled(true);
     this.sparkles.emit(top, 22, 0.03, 0.12);
+    // A rising twinkle as it unfolds; a falling one as it carries the ribbon off.
+    sound.chime({ notes: [1046.5, 1318.5, 1568, 2093], volume: 0.2, spacing: 0.08 });
+    window.setTimeout(() => sound.chime({ notes: [2637, 2093, 1760, 1318.5], volume: 0.14, spacing: 0.1 }), 2050);
     return this.play(3.4, (t) => {
       if (t < 0.25) {
         // Unfold out of the ribbon's head.
@@ -208,6 +213,8 @@ export class BookmarkDragon {
     this.root.setEnabled(true);
     this.ribbon.setEnabled(true);
     this.ribbon.scaling.z = 0;
+    // It lands on the page with a soft bell, and draws the ribbon down.
+    window.setTimeout(() => sound.chime({ notes: [1760, 1318.5], volume: 0.16, spacing: 0.14 }), 780);
     return this.play(2.0, (t) => {
       if (t < 0.4) {
         const k = ease(t / 0.4);
